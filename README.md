@@ -77,11 +77,9 @@ Session save, restore, import and export.
 The dashboard shows live browser tabs from the extension; the simulated session-tab
 list and its tab-management controls are not part of the dashboard.
 
-Keyboard shortcuts and a mobile-friendly layout.
+Chrome extension keyboard shortcuts and a mobile-friendly layout.
 
 Persistence across refreshes.
-
-Guided tutorial mode with the forward-history-wipe scenario.
 
 7.3 Delivery: Chrome extension plus web dashboard
 
