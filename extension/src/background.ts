@@ -27,19 +27,37 @@ function run(fn: (s: State) => { state: State; ok: boolean; summary: string }, t
     await load();
     const r = fn(state!);
     state = r.state;
-    if (r.summary !== "Reload") log = [...log, { i: log.length + 1, at: Date.now(), action: { type }, ok: r.ok, summary: r.summary }].slice(-1000);
+    const i = (log[log.length - 1]?.i ?? 0) + 1;
+    log = [...log, { i, at: Date.now(), action: { type }, ok: r.ok, summary: r.summary }].slice(
+      -1000,
+    );
     await chrome.storage.local.set({ state, log });
   });
 }
 const act = (a: Action) => run((s) => apply(s, a), a.type);
 
-chrome.webNavigation.onCommitted.addListener((d) => {
+const recordBrowserNavigation = (
+  d: chrome.webNavigation.WebNavigationTransitionCallbackDetails,
+) => {
   if (d.frameId !== 0) return;
-  run((s) => recordNavigation(s, String(d.tabId), d.url), d.transitionQualifiers.includes("forward_back") ? "back/forward" : "visit");
-});
+  const type = d.transitionQualifiers.includes("forward_back")
+    ? "back/forward"
+    : d.transitionType === "reload"
+      ? "reload"
+      : "visit";
+  run((s) => recordNavigation(s, String(d.tabId), d.url), type);
+};
+chrome.webNavigation.onCommitted.addListener(recordBrowserNavigation);
+chrome.webNavigation.onHistoryStateUpdated.addListener(recordBrowserNavigation);
+chrome.webNavigation.onReferenceFragmentUpdated.addListener(recordBrowserNavigation);
 chrome.tabs.onCreated.addListener((t) => { if (t.id !== undefined) act({ type: "openTab", id: String(t.id) }); });
 chrome.tabs.onActivated.addListener((i) => act({ type: "switchTab", tabId: String(i.tabId) }));
-chrome.tabs.onRemoved.addListener((id) => act({ type: "closeTab", tabId: String(id) }));
+chrome.tabs.onRemoved.addListener((id) =>
+  run((s) => {
+    const result = apply(s, { type: "closeTab", tabId: String(id) });
+    return result.ok ? result : { state: s, ok: true, summary: `Closed browser tab ${id}` };
+  }, "closeTab"),
+);
 chrome.action.onClicked.addListener((t) => { if (t.windowId !== undefined) void chrome.sidePanel.open({ windowId: t.windowId }); });
 chrome.commands.onCommand.addListener(async (cmd) => {
   const [t] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -53,7 +71,10 @@ chrome.runtime.onMessage.addListener((m: { type: string }, sender, sendResponse)
       sendResponse({ error: "Dashboard origin is not allowed." } satisfies LiveTabsResult);
       return;
     }
-    void chrome.tabs.query({}).then((tabs) => {
+    void (async () => {
+      await load();
+      await queue;
+      const tabs = await chrome.tabs.query({});
       const liveTabs: LiveBrowserTab[] = tabs.flatMap((tab) => tab.id === undefined ? [] : [{
         id: tab.id,
         title: tab.title || tab.url || "Untitled tab",
@@ -61,8 +82,9 @@ chrome.runtime.onMessage.addListener((m: { type: string }, sender, sendResponse)
         active: tab.active,
         pinned: tab.pinned,
       }]);
-      sendResponse({ tabs: liveTabs } satisfies LiveTabsResult);
-    }).catch((error: unknown) => {
+      const activities = log.map(({ i, ...entry }) => ({ id: i, ...entry }));
+      sendResponse({ tabs: liveTabs, activities } satisfies LiveTabsResult);
+    })().catch((error: unknown) => {
       sendResponse({ error: error instanceof Error ? error.message : String(error) } satisfies LiveTabsResult);
     });
     return true;

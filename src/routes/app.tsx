@@ -1,8 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft, ArrowRight, Plus, X, Pin, Copy, Pencil, Undo2, Redo2, Play, Pause, Download, Upload, Save,
-  CheckCircle2, XCircle, RotateCcw, Globe, GraduationCap, ChevronUp, ChevronDown, Trash2, History,
+  ArrowLeft, ArrowRight, Undo2, Redo2, Play, Pause, Download, Upload, Save,
+  CheckCircle2, XCircle, Globe, GraduationCap, Trash2, History,
 } from "lucide-react";
 import { Logo } from "@/components/retrace/Logo";
 import { HistoryTree } from "@/components/retrace/Tree";
@@ -12,6 +12,7 @@ import {
   LIVE_TABS_ORIGIN,
   LIVE_TABS_REQUEST_SOURCE,
   LIVE_TABS_REQUEST_TYPE,
+  type BrowserActivity,
   type LiveBrowserTab,
 } from "@/lib/retrace/live-tabs";
 import { download, isSession, useRetrace } from "@/lib/retrace/store";
@@ -40,16 +41,25 @@ const TUTORIAL: { say: string; action: Action }[] = [
   { say: "…but Retrace keeps it. Cat and Lion stay in the tree as a preserved branch. Try Forward: it is correctly unavailable.", action: { type: "forward" } },
 ];
 
+type DisplayLogEntry = {
+  key: string;
+  at: number;
+  source: "Browser" | "Session";
+  actionType: string;
+  ok: boolean;
+  summary: string;
+};
+
 function Dashboard() {
   const r = useRetrace();
   const { state, session, dispatch, travel } = r;
   const tab = activeTab(state);
   const checks = useMemo(() => check(state), [state]);
   const allOk = checks.every((c) => c.ok);
-  const [renaming, setRenaming] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
   const [tut, setTut] = useState<number | null>(null);
   const [liveTabs, setLiveTabs] = useState<LiveBrowserTab[]>([]);
+  const [browserActivity, setBrowserActivity] = useState<BrowserActivity[]>([]);
   const [liveTabsStatus, setLiveTabsStatus] = useState("Connecting to the Retrace extension…");
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -69,6 +79,7 @@ function Dashboard() {
         setLiveTabsStatus(`Extension connection failed: ${event.data.error}`);
       } else {
         setLiveTabs(event.data.tabs);
+        setBrowserActivity(event.data.activities);
         setLiveTabsStatus("Connected to Chrome");
       }
     };
@@ -100,6 +111,28 @@ function Dashboard() {
     };
   }, []);
 
+  const actionLog = useMemo(() => {
+    const entries: DisplayLogEntry[] = [
+      ...session.log.map((entry) => ({
+        key: `session-${entry.i}`,
+        at: entry.at,
+        source: "Session" as const,
+        actionType: entry.action.type,
+        ok: entry.ok,
+        summary: entry.summary,
+      })),
+      ...browserActivity.map((entry) => ({
+        key: `browser-${entry.id}`,
+        at: entry.at,
+        source: "Browser" as const,
+        actionType: entry.action.type,
+        ok: entry.ok,
+        summary: entry.summary,
+      })),
+    ];
+    return entries.sort((a, b) => a.at - b.at);
+  }, [browserActivity, session.log]);
+
   useEffect(() => {
     if (!playing) return;
     if (session.cursor >= session.timeline.length - 1) { setPlaying(false); return; }
@@ -112,9 +145,6 @@ function Dashboard() {
       const typing = (e.target as HTMLElement).tagName === "INPUT";
       if (e.altKey && e.key === "ArrowLeft") { e.preventDefault(); dispatch({ type: "back" }); }
       else if (e.altKey && e.key === "ArrowRight") { e.preventDefault(); dispatch({ type: "forward" }); }
-      else if (e.altKey && e.shiftKey && e.key.toLowerCase() === "t") { e.preventDefault(); dispatch({ type: "reopenClosed" }); }
-      else if (e.altKey && e.key.toLowerCase() === "t") { e.preventDefault(); dispatch({ type: "openTab" }); }
-      else if (e.altKey && e.key.toLowerCase() === "w") { e.preventDefault(); dispatch({ type: "closeTab" }); }
       else if (!typing && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") { e.preventDefault(); travel(e.shiftKey ? "redo" : "undo"); }
     };
     window.addEventListener("keydown", onKey);
@@ -132,9 +162,7 @@ function Dashboard() {
     <div className="min-h-screen bg-panel text-panel-foreground lg:flex">
       {/* Sidebar */}
       <aside className="flex flex-col border-b border-panel-foreground/10 p-4 lg:h-screen lg:w-72 lg:shrink-0 lg:border-b-0 lg:border-r">
-        <div className="flex items-center justify-between"><Link to="/"><Logo /></Link>
-          <button className={btn} onClick={() => dispatch({ type: "openTab" })} aria-label="New tab"><Plus className="size-4" /></button>
-        </div>
+        <div><Link to="/"><Logo /></Link></div>
         <p className="mt-5 text-[12px] font-medium uppercase tracking-wider opacity-50">Live browser tabs · {liveTabs.length}</p>
         <p aria-live="polite" className="mt-1 text-[11px] opacity-50">{liveTabsStatus}</p>
         <ul className="mt-2 max-h-52 space-y-1 overflow-y-auto">
@@ -150,45 +178,6 @@ function Dashboard() {
           ))}
           {!liveTabs.length && liveTabsStatus === "Connected to Chrome" && <li className="px-3 py-2 text-xs opacity-50">No open tabs found.</li>}
         </ul>
-
-        <p className="mt-5 text-[12px] font-medium uppercase tracking-wider opacity-50">Session tabs · {state.tabs.length}</p>
-        <ul className="mt-2 space-y-1 overflow-y-auto lg:flex-1">
-          {state.tabs.map((t) => {
-            const idx = state.tabs.indexOf(t);
-            const on = t.id === state.activeTabId;
-            return (
-              <li key={t.id} className={`rounded-[10px] ${on ? "bg-tile" : ""}`}>
-                {renaming === t.id ? (
-                  <form className="p-2" onSubmit={(e) => { e.preventDefault(); dispatch({ type: "rename", tabId: t.id, title: new FormData(e.currentTarget).get("n") as string }); setRenaming(null); }}>
-                    <input name="n" autoFocus defaultValue={tabTitle(state, t)} onBlur={() => setRenaming(null)} className="w-full rounded-md bg-chip px-2 py-1 text-sm outline-hidden" />
-                  </form>
-                ) : (
-                  <button onClick={() => dispatch({ type: "switchTab", tabId: t.id })} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm">
-                    {t.pinned ? <Pin className="size-3.5 shrink-0 text-brand" /> : <Globe className="size-3.5 shrink-0 opacity-50" />}
-                    <span className="min-w-0 flex-1 truncate">{tabTitle(state, t)}</span>
-                  </button>
-                )}
-                {on && renaming !== t.id && (
-                  <div className="flex flex-wrap gap-1 px-2 pb-2">
-                    {[
-                      { i: Pin, l: t.pinned ? "Unpin" : "Pin", f: () => dispatch({ type: "pin", tabId: t.id }) },
-                      { i: Pencil, l: "Rename", f: () => setRenaming(t.id) },
-                      { i: Copy, l: "Duplicate", f: () => dispatch({ type: "duplicate", tabId: t.id }) },
-                      { i: ChevronUp, l: "Move up", f: () => dispatch({ type: "reorder", from: idx, to: idx - 1 }) },
-                      { i: ChevronDown, l: "Move down", f: () => dispatch({ type: "reorder", from: idx, to: idx + 1 }) },
-                      { i: X, l: "Close", f: () => dispatch({ type: "closeTab", tabId: t.id }) },
-                    ].map(({ i: I, l, f }) => (
-                      <button key={l} title={l} aria-label={l} onClick={f} className="rounded-md bg-chip p-1.5 opacity-80"><I className="size-3.5" /></button>
-                    ))}
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-        <button className={`${btn} mt-3`} disabled={!state.closed.length} onClick={() => dispatch({ type: "reopenClosed" })}>
-          <RotateCcw className="size-3.5" /> Reopen closed ({state.closed.length})
-        </button>
 
         <p className="mt-5 text-[12px] font-medium uppercase tracking-wider opacity-50">Sessions</p>
         <div className="mt-2 flex flex-wrap gap-1.5">
@@ -209,7 +198,7 @@ function Dashboard() {
 
       {/* Main */}
       <main className="min-w-0 flex-1 p-4 lg:h-screen lg:overflow-y-auto lg:p-6">
-        <p className="mb-3 text-xs opacity-60">Search and browse with Chrome’s address bar. Live tabs appear in the sidebar; browser history remains in the extension panel. Session controls apply to the dashboard session.</p>
+        <p className="mb-3 text-xs opacity-60">Browse with Chrome’s address bar. Live tabs appear in the sidebar; browser tab and navigation events appear in the action log. Session controls apply only to the dashboard session.</p>
         <div className="flex flex-col gap-2 sm:flex-row">
           <div className="flex gap-2">
             <button className={btn} aria-label="Back in session" disabled={!canBack(tab)} onClick={() => dispatch({ type: "back" })}><ArrowLeft className="size-4" /></button>
@@ -270,21 +259,21 @@ function Dashboard() {
               <button className={btn} onClick={() => { if (!playing && session.cursor >= session.timeline.length - 1) travel(0); setPlaying(!playing); }}>
                 {playing ? <Pause className="size-3.5" /> : <Play className="size-3.5" />} {playing ? "Pause" : "Replay"}
               </button>
-              <button className={btn} onClick={() => download("retrace-log.json", session.log)}><Download className="size-3.5" /> Export log</button>
+              <button className={btn} onClick={() => download("retrace-log.json", actionLog.map(({ key, ...entry }) => entry))}><Download className="size-3.5" /> Export log</button>
             </div>
           </div>
           <input type="range" aria-label="Time travel" min={0} max={session.timeline.length - 1} value={session.cursor} onChange={(e) => travel(Number(e.target.value))} className="mt-4 w-full accent-brand" />
           <p className="text-xs opacity-50">Moment {session.cursor} of {session.timeline.length - 1}</p>
           <ol className="mt-3 max-h-72 space-y-1 overflow-y-auto font-mono text-xs">
-            {[...session.log].reverse().map((l) => (
-              <li key={l.i} className={`grid grid-cols-[2.5rem_5.5rem_minmax(0,1fr)] gap-2 rounded-md px-2 py-1 ${l.ok ? "" : "bg-destructive/10 text-destructive"}`}>
-                <span className="opacity-40">#{l.i}</span><span className="opacity-70">{l.action.type}</span><span className="truncate">{l.summary}</span>
+            {[...actionLog].reverse().map((entry, index) => (
+              <li key={entry.key} className={`grid grid-cols-[2.5rem_4rem_minmax(0,1fr)] gap-2 rounded-md px-2 py-1 ${entry.ok ? "" : "bg-destructive/10 text-destructive"}`}>
+                <span className="opacity-40">#{actionLog.length - index}</span><span className="opacity-70">{entry.source}</span><span className="truncate">{entry.actionType} · {entry.summary}</span>
               </li>
             ))}
-            {!session.log.length && <li className="opacity-50">No actions yet. Import an extension session or start the tutorial.</li>}
+            {!actionLog.length && <li className="opacity-50">No actions yet. Browser events appear when the extension is connected; session actions appear as you use the dashboard.</li>}
           </ol>
         </section>
-        <p className="mt-4 text-xs opacity-40">Session shortcuts: Alt+← back · Alt+→ forward · Alt+T new tab · Alt+W close · Alt+Shift+T reopen · Ctrl/⌘+Z undo · Ctrl/⌘+Shift+Z redo</p>
+        <p className="mt-4 text-xs opacity-40">Session shortcuts: Alt+← back · Alt+→ forward · Ctrl/⌘+Z undo · Ctrl/⌘+Shift+Z redo</p>
       </main>
     </div>
   );

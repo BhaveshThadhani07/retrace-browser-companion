@@ -13,6 +13,7 @@ describe("live tab bridge messages", () => {
       type: "retrace:live-tabs:response",
       requestId: "request-1",
       tabs: [{ id: 1, title: "Docs", url: "https://example.com", active: true, pinned: false }],
+      activities: [{ id: 1, at: 100, action: { type: "visit" }, ok: true, summary: "Visited https://example.com/" }],
     })).toBe(true);
   });
 
@@ -22,6 +23,14 @@ describe("live tab bridge messages", () => {
       type: "retrace:live-tabs:response",
       requestId: "request-1",
       tabs: [{ id: "1", title: "Docs", url: "https://example.com", active: true, pinned: false }],
+      activities: [],
+    })).toBe(false);
+    expect(isLiveTabsResponse({
+      source: "retrace-extension",
+      type: "retrace:live-tabs:response",
+      requestId: "request-1",
+      tabs: [],
+      activities: [{ id: 1, at: "100", action: { type: "visit" }, ok: true, summary: "Visited page" }],
     })).toBe(false);
   });
 });

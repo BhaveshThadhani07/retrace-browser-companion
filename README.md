@@ -74,7 +74,8 @@ Action log with export and step-by-step replay.
 
 Session save, restore, import and export.
 
-Extra tab features: close, reopen closed, pin, rename, duplicate, reorder, search.
+The dashboard shows live browser tabs from the extension; the simulated session-tab
+list and its tab-management controls are not part of the dashboard.
 
 Keyboard shortcuts and a mobile-friendly layout.
 
@@ -99,9 +100,12 @@ sidePanel: show Retrace inside the browser.
 commands: keyboard shortcuts.
 
 The extension side panel reads the currently open tabs and the 100 most recent
-browser-history entries directly from Chrome. The dashboard can also display
-live tab metadata when opened at `http://localhost:8080`; the extension bridge
-is allowlisted only for that origin and does not send tab data to a server.
+browser-history entries directly from Chrome. At `http://localhost:8080`, the
+dashboard can display live tab metadata and the extension's local browser
+activity log. The log records tab creation, closure, activation, reloads, and
+top-level navigations, including back/forward and same-page history changes.
+The bridge is allowlisted only for that origin and sends no browser data to a
+server. It does not record page clicks, keystrokes, or form contents.
 Search with the browser's own address bar; Retrace does not provide a separate
 search field.
 

@@ -294,8 +294,9 @@ function run(fn, type) {
 		await load();
 		const r = fn(state);
 		state = r.state;
-		if (r.summary !== "Reload") log = [...log, {
-			i: log.length + 1,
+		const i = (log[log.length - 1]?.i ?? 0) + 1;
+		log = [...log, {
+			i,
 			at: Date.now(),
 			action: { type },
 			ok: r.ok,
@@ -308,10 +309,13 @@ function run(fn, type) {
 	});
 }
 const act = (a) => run((s) => apply(s, a), a.type);
-chrome.webNavigation.onCommitted.addListener((d) => {
+const recordBrowserNavigation = (d) => {
 	if (d.frameId !== 0) return;
-	run((s) => recordNavigation(s, String(d.tabId), d.url), d.transitionQualifiers.includes("forward_back") ? "back/forward" : "visit");
-});
+	run((s) => recordNavigation(s, String(d.tabId), d.url), d.transitionQualifiers.includes("forward_back") ? "back/forward" : d.transitionType === "reload" ? "reload" : "visit");
+};
+chrome.webNavigation.onCommitted.addListener(recordBrowserNavigation);
+chrome.webNavigation.onHistoryStateUpdated.addListener(recordBrowserNavigation);
+chrome.webNavigation.onReferenceFragmentUpdated.addListener(recordBrowserNavigation);
 chrome.tabs.onCreated.addListener((t) => {
 	if (t.id !== void 0) act({
 		type: "openTab",
@@ -322,10 +326,17 @@ chrome.tabs.onActivated.addListener((i) => act({
 	type: "switchTab",
 	tabId: String(i.tabId)
 }));
-chrome.tabs.onRemoved.addListener((id) => act({
-	type: "closeTab",
-	tabId: String(id)
-}));
+chrome.tabs.onRemoved.addListener((id) => run((s) => {
+	const result = apply(s, {
+		type: "closeTab",
+		tabId: String(id)
+	});
+	return result.ok ? result : {
+		state: s,
+		ok: true,
+		summary: `Closed browser tab ${id}`
+	};
+}, "closeTab"));
 chrome.action.onClicked.addListener((t) => {
 	if (t.windowId !== void 0) chrome.sidePanel.open({ windowId: t.windowId });
 });
@@ -350,15 +361,23 @@ chrome.runtime.onMessage.addListener((m, sender, sendResponse) => {
 			sendResponse({ error: "Dashboard origin is not allowed." });
 			return;
 		}
-		chrome.tabs.query({}).then((tabs) => {
-			sendResponse({ tabs: tabs.flatMap((tab) => tab.id === void 0 ? [] : [{
-				id: tab.id,
-				title: tab.title || tab.url || "Untitled tab",
-				url: tab.url ?? "",
-				active: tab.active,
-				pinned: tab.pinned
-			}]) });
-		}).catch((error) => {
+		(async () => {
+			await load();
+			await queue;
+			sendResponse({
+				tabs: (await chrome.tabs.query({})).flatMap((tab) => tab.id === void 0 ? [] : [{
+					id: tab.id,
+					title: tab.title || tab.url || "Untitled tab",
+					url: tab.url ?? "",
+					active: tab.active,
+					pinned: tab.pinned
+				}]),
+				activities: log.map(({ i, ...entry }) => ({
+					id: i,
+					...entry
+				}))
+			});
+		})().catch((error) => {
 			sendResponse({ error: error instanceof Error ? error.message : String(error) });
 		});
 		return true;
