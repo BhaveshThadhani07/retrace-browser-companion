@@ -1,158 +1,195 @@
-# Retrace Browser Companion
+# Retrace
 
-This is the design guide:
-UI style guide (paste into Lovable or Emergent)
+**Retrace is a Chrome extension and companion dashboard for exploring browser
+navigation as a branching history tree.** Browse in Chrome as usual; with
+recording enabled, Retrace captures supported tab and navigation events,
+visualizes the trail, and lets you replay recorded states in the dashboard.
 
-Colors
+> Retrace is an early-stage prototype. The Chrome extension currently connects
+> only to `http://localhost:8080`; it is not yet configured for production or
+> published in the Chrome Web Store.
 
-Hero gradient, top to bottom: #1435BF 0%, #0E49D1 18%, #0768EA 36%, #0F85FD 56%, #56B8FF 80%, #A5DDF7 100%
+## What it does
 
-Accent #0080FF
+- Shows live Chrome tabs, including active and pinned tabs.
+- Reads up to 100 recent Chrome history entries on request.
+- Records supported navigation events, including page visits, Back/Forward,
+  reloads, same-page history changes, and tab creation, activation, closure,
+  and pin changes.
+- Builds a per-tab navigation tree. Visiting a new page after going Back
+  replaces the active Forward path while preserving the previous route as a
+  branch.
+- Presents an ordered activity log and a draggable timeline for inspecting and
+  replaying recorded states.
+- Provides a Chrome side panel with tabs, recent history, a tree, activity
+  information, and browser navigation shortcuts.
+- Persists dashboard session data locally and supports session save, restore,
+  import, and export.
 
-Panel #000000, card #262626, inactive chip #1C1C1C
+Retrace does not provide a separate search field or replace Chrome's address
+bar. Replay is a visualization in Retrace; it does not navigate Chrome or
+change its tabs.
 
-White #FFFFFF, text on white #0B0B0B
+## How it works
 
-Type (closest free matches)
+The project has two parts:
 
-Headline: Inter 700, 72px, line height 1.02, tracking -0.035em
+1. **Chrome extension (Manifest V3):** uses Chrome APIs to read tabs and recent
+   history, capture supported browser events, and save the recorded trail in
+   extension storage.
+2. **Web dashboard:** connects to the extension on an allowed local origin and
+   displays live tabs, the history tree, the activity log, and replay controls.
 
-Accent line: Instrument Serif Italic, 82px (one phrase per page)
+The browser-history model is implemented in the framework-free shared engine
+at [`src/lib/retrace/engine.ts`](./src/lib/retrace/engine.ts). The extension
+service worker is in [`extension/src/background.ts`](./extension/src/background.ts);
+the side panel is in [`extension/src/sidepanel.ts`](./extension/src/sidepanel.ts).
+The dashboard is implemented in [`src/routes/app.tsx`](./src/routes/app.tsx).
 
-Body: Inter 400, 18px, line height 1.5
+### Consent and privacy
 
-Labels: Inter 500, 13px. Meta: 12px
+- Recording is off until the user explicitly enables local recording in the
+  extension side panel.
+- Browser trail data is stored locally in Chrome extension storage. Dashboard
+  session data is stored in browser `localStorage`.
+- Retrace does not upload browsing history to a Retrace server.
+- Retrace does not record page clicks, keystrokes, or form contents.
+- Use **Stop recording & erase data** in the extension side panel to turn off
+  recording and clear its saved trail.
 
-Shape and spacing (estimated)
+The extension requests `tabs`, `history`, `webNavigation`, `storage`, and
+`sidePanel` permissions. `tabGroups` and `bookmarks` are declared as optional
+permissions and are not required for the current core workflow.
 
-Radius: button 16px, small button 10px, card 14px, panel 22px, glass frame 28px, chips 999px
+## Run locally
 
-Spacing: 8, 12, 16, 24, 40, 64px
+### Requirements
 
-Glass: rgba(255,255,255,.22) fill, 1px rgba(255,255,255,.45) border, 16px blur
+- Node.js and npm compatible with the project's Vite 8 toolchain.
+- Google Chrome or another Chromium browser that supports Manifest V3 and the
+  Chrome side panel API.
 
-Components
+### Start the dashboard
 
-Top nav: black tab hanging from the top edge, bottom corners rounded 24px, white small button
+```sh
+npm install
+npm run dev
+```
 
-Primary button: black, white 16px 600 text, padding 18px 32px
+Open `http://localhost:8080/app`. The extension bridge and packaged extension
+are currently restricted to the exact origin `http://localhost:8080`.
 
-Product panel: black, inside a glass frame; search row, filter chips (active is white), card grid
+### Load the extension
 
-Hero: centered label, two-line headline, short paragraph, button, product panel
+1. Open `chrome://extensions` in Chrome.
+2. Turn on **Developer mode**.
+3. Select **Load unpacked** and choose the repository's `extension/app`
+   directory.
+4. Open Retrace's side panel from the extension icon.
+5. Select **Enable local recording**.
+6. Open or refresh `http://localhost:8080/app` and confirm the dashboard
+   connects to Chrome.
 
-On phones: stack everything, headline about 40px, cards wrap
+The unpacked extension files are in `extension/app`. A development ZIP is also
+available at [`public/retrace-extension.zip`](./public/retrace-extension.zip).
+For changes to extension source, rebuild the packaged files before reloading
+the extension.
 
-This is the app I want to build, you have to use chrome extensions api for accessing browser history, tabs, etc.
+## Demo the history tree
 
-It will be a clone of https://workona.com/
-I want the similar left side panel and interface like it.
+1. Enable recording and open the dashboard.
+2. In one Chrome tab, visit three different pages.
+3. Go Back twice, then visit a fourth page.
+4. Show that the new visit is on the active path and the abandoned Forward
+   route remains visible as a branch.
+5. Open, switch to, and close another tab. Inspect the activity log and replay
+   the recorded timeline in the dashboard.
 
-But with extra features.
-
-Product
-
-7.1 Core engine (hackathon MVP, must be flawless)
-
-Actions: visit, back, forward, open tab, switch tab.
-
-Action log recording every action in order.
-
-Consistency checker after every action (index in bounds, valid active tab, no invalid entries, correct back/forward availability).
-
-Error handling: back at the start, forward at the end, missing tab, empty or invalid URL, closing the last tab.
-
-7.2 Differentiators (hackathon stretch, all agreed)
-
-History tree view with preserved branches.
-
-Live consistency panel.
-
-Time travel, undo and redo.
-
-Action log with export and step-by-step replay.
-
-Session save, restore, import and export.
-
-The dashboard shows live browser tabs from the extension; the simulated session-tab
-list and its tab-management controls are not part of the dashboard.
-
-Chrome extension keyboard shortcuts and a mobile-friendly layout.
-
-Persistence across refreshes.
-
-7.3 Delivery: Chrome extension plus web dashboard
-
-A web page cannot read real browser tabs or history, so Retrace ships as a Chrome extension (Manifest V3) with a companion web dashboard, both running on one shared engine. The extension holds the permissions and records real navigation; the dashboard is where users explore their trail. The extension asks only for the permissions it needs:
-
-tabs: see, open, switch and close tabs.
-
-history: read browser history in the extension side panel.
-
-webNavigation: record every visit, back and forward in order.
-
-storage: save sessions and settings on the device.
-
-sidePanel: show Retrace inside the browser.
-
-commands: keyboard shortcuts.
-
-The extension reads the currently open tabs and the 100 most recent
-browser-history entries directly from Chrome. At `http://localhost:8080`, the
-dashboard can display live tab metadata, recent history cards, and the
-extension's local browser activity log. The log records tab creation, closure,
-activation, reloads, and top-level navigations, including back/forward and
-same-page history changes.
-The extension does not read tabs or history or record activity until the user
-explicitly enables local recording in its side panel. Users can stop recording
-and erase the locally saved trail from that panel. Browser activity is not
-uploaded to Retrace servers.
-The dashboard's browser tree shows open and recently closed tabs, and its
-timeline can replay each recorded browser state. Replay is visual only: it does
-not navigate or alter Chrome. Existing tabs begin at their current URL; the
-extension cannot reconstruct per-tab history from before it started recording.
-The bridge is allowlisted only for that origin and sends no browser data to a
-server. It does not record page clicks, keystrokes, or form contents.
-Search with the browser's own address bar; Retrace does not provide a separate
-search field.
-
-Optional later, asked only when a feature needs it: tabGroups and bookmarks.
-
-Keep it very clear, minimal and simple to understand and use.
-Also make a nice landing page.
-
-The app name is: Retrace
-
-This project was built with [Lovable](https://lovable.dev).
-
-## Deploying the dashboard on Vercel
-
-Import this repository into Vercel and set the `NITRO_PRESET` environment
-variable to `vercel` for production, preview, and development builds. Use
-`npm run build` as the build command; this generates Vercel's output format.
-
-The extension bridge is currently restricted to `http://localhost:8080`. After
-Vercel assigns the production URL, update `LIVE_TABS_ORIGIN` in
-`src/lib/retrace/live-tabs.ts` and the extension's `host_permissions` and
-content-script `matches` in `extension/app/manifest.json` to that exact HTTPS
-origin. Rebuild and repackage the extension before installing or publishing it.
-Do not grant access to all `*.vercel.app` sites.
-
-## Build with Lovable
-
-Continue developing this project in the [Lovable editor](https://lovable.dev/projects/afa0d8a8-674e-4720-99ab-d51d1616c7d3).
-
-- **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: every change made in Lovable is committed straight to this repository.
-- **Full ownership**: this code is yours. Push to `main` on GitHub and your changes sync back into Lovable, ready for your next prompt.
+The dashboard is an observer and replay surface, not a simulated browser with
+its own Visit, Back, or Forward controls. Browser data collected before
+recording starts cannot be reconstructed as a complete per-tab trail; existing
+tabs are seeded from their current URLs.
 
 ## Development
 
-Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
+### Commands
 
 ```sh
-git clone <this-repository-url>
-cd <repository-name>
-npm i
-npm run dev
+npm run dev       # Start the local dashboard
+npm run test      # Run the test suite
+npm run lint      # Run ESLint
+npm run build     # Build the dashboard
 ```
+
+The extension build script is [`extension/build.sh`](./extension/build.sh). It
+uses Bun to bundle the TypeScript sources and Nix to create
+`public/retrace-extension.zip`. Run it from a Bash environment with Bun and
+Nix installed:
+
+```sh
+bash extension/build.sh
+```
+
+After rebuilding, reload the unpacked extension from `chrome://extensions`.
+
+### Tests
+
+The latest recorded test run passed 12 tests across 5 files. Automated tests
+cover the shared engine and replay logic; they are not a substitute for testing
+Chrome events in a live browser.
+
+## Current scope and known limitations
+
+- **Consistency is not yet enforced after every recorded action.** The checker
+  is displayed in the extension side panel, but the engine and background
+  recorder do not run it as an invariant before persisting each action. The
+  dashboard's Consistency panel currently checks the dashboard session model,
+  not the replayed Chrome state.
+- **Supported events only:** the activity log covers the navigation and tab
+  events listed above, not every possible browser interaction.
+- **History limits:** Chrome history queries return at most 100 recent entries;
+  the extension keeps up to 1,000 recent browser activity events.
+- **Window scope:** the history model has one active-tab identifier. A
+  single-window demo is the safest choice; multiple Chrome windows are not
+  modeled as independent sessions.
+- **Session files:** dashboard session save/import/export applies to Retrace's
+  in-app session model. It does not restore real Chrome windows or tabs.
+- **Replay:** timeline replay reconstructs state in the dashboard only.
+- **Time travel controls:** the dashboard has timeline scrubbing and replay;
+  it does not currently expose separate Undo and Redo buttons.
+- **Production release:** the dashboard has not been deployed to Vercel, the
+  extension origin is localhost-only, and a public privacy policy is still
+  needed before Chrome Web Store submission.
+
+For a fuller product overview and the hackathon requirement assessment, see
+[`APP_OVERVIEW.md`](./APP_OVERVIEW.md).
+
+## Deployment
+
+The dashboard uses Nitro. For a Vercel deployment, set `NITRO_PRESET` to
+`vercel` for the relevant Vercel environments and run:
+
+```sh
+npm run build
+```
+
+Before deploying the extension with a production dashboard:
+
+1. Set the exact production HTTPS origin in
+   [`src/lib/retrace/live-tabs.ts`](./src/lib/retrace/live-tabs.ts).
+2. Update `host_permissions` and content-script `matches` in
+   [`extension/app/manifest.json`](./extension/app/manifest.json) to that same
+   origin.
+3. Rebuild and repackage the extension, then test the production dashboard
+   with the rebuilt extension.
+4. Prepare the privacy policy, permission justifications, listing graphics,
+   and other Chrome Web Store submission materials.
+
+Do not grant access to a broad `*.vercel.app` pattern. Configure only the exact
+origin that hosts the dashboard.
+
+## Project
+
+Retrace was initially scaffolded with [Lovable](https://lovable.dev). The
+Lovable editor project is available at
+[lovable.dev/projects/afa0d8a8-674e-4720-99ab-d51d1616c7d3](https://lovable.dev/projects/afa0d8a8-674e-4720-99ab-d51d1616c7d3).
