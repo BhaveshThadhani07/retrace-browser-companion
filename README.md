@@ -103,6 +103,10 @@ dashboard can display live tab metadata, recent history cards, and the
 extension's local browser activity log. The log records tab creation, closure,
 activation, reloads, and top-level navigations, including back/forward and
 same-page history changes.
+The extension does not read tabs or history or record activity until the user
+explicitly enables local recording in its side panel. Users can stop recording
+and erase the locally saved trail from that panel. Browser activity is not
+uploaded to Retrace servers.
 The dashboard's browser tree shows open and recently closed tabs, and its
 timeline can replay each recorded browser state. Replay is visual only: it does
 not navigate or alter Chrome. Existing tabs begin at their current URL; the
@@ -120,6 +124,19 @@ Also make a nice landing page.
 The app name is: Retrace
 
 This project was built with [Lovable](https://lovable.dev).
+
+## Deploying the dashboard on Vercel
+
+Import this repository into Vercel and set the `NITRO_PRESET` environment
+variable to `vercel` for production, preview, and development builds. Use
+`npm run build` as the build command; this generates Vercel's output format.
+
+The extension bridge is currently restricted to `http://localhost:8080`. After
+Vercel assigns the production URL, update `LIVE_TABS_ORIGIN` in
+`src/lib/retrace/live-tabs.ts` and the extension's `host_permissions` and
+content-script `matches` in `extension/app/manifest.json` to that exact HTTPS
+origin. Rebuild and repackage the extension before installing or publishing it.
+Do not grant access to all `*.vercel.app` sites.
 
 ## Build with Lovable
 

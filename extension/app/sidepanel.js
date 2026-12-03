@@ -55,6 +55,15 @@ function tree(s, id, path, cur) {
 }
 async function render() {
 	try {
+		if ((await chrome.storage.local.get("recordingConsent"))["recordingConsent"] !== true) {
+			current = null;
+			$("consent").hidden = false;
+			$("dashboard").hidden = true;
+			$("status").textContent = "Local browser activity recording is off.";
+			return;
+		}
+		$("consent").hidden = true;
+		$("dashboard").hidden = false;
 		const [d, tabs, history] = await Promise.all([
 			chrome.storage.local.get(["state", "log"]),
 			chrome.tabs.query({}),
@@ -86,12 +95,37 @@ async function render() {
 		$("status").textContent = `Unable to read browser data: ${error instanceof Error ? error.message : String(error)}`;
 	}
 }
+async function sendRecordingControl(type) {
+	const response = await chrome.runtime.sendMessage({ type });
+	if (response?.ok !== true) throw new Error(typeof response?.error === "string" ? response.error : "The recording setting could not be changed.");
+}
 chrome.storage.onChanged.addListener(() => void render());
 chrome.tabs.onCreated.addListener(() => void render());
 chrome.tabs.onUpdated.addListener(() => void render());
 chrome.tabs.onRemoved.addListener(() => void render());
 chrome.history.onVisited.addListener(() => void render());
 chrome.history.onVisitRemoved.addListener(() => void render());
+$("enable-recording").addEventListener("click", async () => {
+	const button = $("enable-recording");
+	button.disabled = true;
+	try {
+		await sendRecordingControl("enableRecording");
+		await render();
+	} catch (error) {
+		$("status").textContent = `Unable to enable recording: ${error instanceof Error ? error.message : String(error)}`;
+	} finally {
+		button.disabled = false;
+	}
+});
+$("disable-recording").addEventListener("click", async () => {
+	if (!confirm("Stop recording and erase Retrace’s locally saved browser activity?")) return;
+	try {
+		await sendRecordingControl("disableRecording");
+		await render();
+	} catch (error) {
+		$("status").textContent = `Unable to stop recording: ${error instanceof Error ? error.message : String(error)}`;
+	}
+});
 $("tabs").addEventListener("click", (e) => {
 	const id = e.target.dataset["id"];
 	if (id) chrome.tabs.update(Number(id), { active: true });
@@ -114,8 +148,14 @@ $("export").addEventListener("click", () => {
 	a.download = "retrace-session.json";
 	a.click();
 });
-$("reset").addEventListener("click", () => {
-	if (confirm("Clear the recorded trail?")) chrome.runtime.sendMessage({ type: "reset" });
+$("reset").addEventListener("click", async () => {
+	if (!confirm("Clear the recorded trail?")) return;
+	try {
+		await sendRecordingControl("reset");
+		await render();
+	} catch (error) {
+		$("status").textContent = `Unable to clear the recorded trail: ${error instanceof Error ? error.message : String(error)}`;
+	}
 });
 render();
 //#endregion

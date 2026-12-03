@@ -2,7 +2,7 @@ import { Globe } from "lucide-react";
 import { NEW_TAB, type HNode, type State, type Tab } from "@/lib/retrace/engine";
 
 const NODE_WIDTH = 280;
-const NODE_HEIGHT = 88;
+const NODE_HEIGHT = 76;
 const COLUMN_GAP = 80;
 const ROW_GAP = 44;
 const CANVAS_PADDING = 32;
@@ -177,8 +177,11 @@ export function HistoryTree({
               height: branch.height,
             }}
           >
-            <span className="absolute -top-3 right-5 rounded-full bg-panel-foreground px-4 py-1 text-[12px] font-medium text-panel">
-              Preserved branch
+            <span
+              title="Alternative branch"
+              className="absolute -top-3 right-5 rounded-full bg-panel-foreground px-3 py-0.5 text-[11px] font-medium text-panel"
+            >
+              Branch
             </span>
           </div>
         ))}
@@ -211,11 +214,9 @@ export function HistoryTree({
             ? "You are here"
             : isForward
               ? "Forward"
-              : !isOnPath
-                ? "Preserved branch"
-                : position.id === rootId
-                  ? "Start"
-                  : "Visited";
+              : isOnPath && position.id === rootId
+                ? "Start"
+                : undefined;
 
           return (
             <button
@@ -224,7 +225,8 @@ export function HistoryTree({
               disabled={!onNodeSelect}
               onClick={() => onNodeSelect?.(position.id)}
               title={position.node.url}
-              className={`absolute z-20 flex h-[88px] w-[280px] flex-col justify-center rounded-[18px] border px-5 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand disabled:cursor-default ${
+              aria-label={`${label(position.node.url)}${status ? `, ${status}` : !isOnPath ? ", alternative branch" : ""}`}
+              className={`absolute z-20 flex h-[76px] w-[280px] flex-col justify-center rounded-[16px] border px-4 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand disabled:cursor-default ${
                 isCurrent
                   ? "border-brand bg-[#0b2038] shadow-[0_0_26px_oklch(0.615_0.211_256.1_/_0.25)]"
                   : isOnPath && !isForward
@@ -240,19 +242,19 @@ export function HistoryTree({
             >
               <span className="flex min-w-0 items-center gap-3">
                 <Globe
-                  className={`size-5 shrink-0 ${isCurrent ? "text-brand" : "text-brand/80"}`}
+                  className={`size-4 shrink-0 ${isCurrent ? "text-brand" : "text-brand/80"}`}
                 />
-                <span className="truncate text-[15px] font-semibold">
-                  {label(position.node.url)}
+                <span className="truncate text-sm font-semibold">{label(position.node.url)}</span>
+              </span>
+              {status && (
+                <span
+                  className={`mt-0.5 truncate pl-7 text-xs ${
+                    isCurrent ? "text-brand" : "text-panel-foreground/55"
+                  }`}
+                >
+                  {status}
                 </span>
-              </span>
-              <span
-                className={`mt-1 truncate pl-8 text-[13px] ${
-                  isCurrent ? "text-brand" : "text-panel-foreground/55"
-                }`}
-              >
-                {status}
-              </span>
+              )}
             </button>
           );
         })}

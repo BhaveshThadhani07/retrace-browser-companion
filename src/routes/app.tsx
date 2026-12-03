@@ -86,6 +86,16 @@ const HISTORY_FILTERS: { value: BrowserHistoryFilter; label: string }[] = [
   { value: "closed", label: "Closed" },
 ];
 
+const CHECK_LABELS: Record<string, string> = {
+  tabs: "Tabs open",
+  active: "Active tab",
+  index: "Index valid",
+  entries: "URLs valid",
+  chain: "History path",
+  unique: "Unique IDs",
+  nav: "Navigation",
+};
+
 function historyPageLabel(url: string) {
   if (url === NEW_TAB) return "New tab";
   try {
@@ -143,7 +153,19 @@ function Dashboard() {
       pendingRequest = null;
       if ("error" in event.data) {
         setLiveTabs([]);
-        setLiveTabsStatus(`Extension connection failed: ${event.data.error}`);
+        if (event.data.error.startsWith("Recording is disabled.")) {
+          browserReplayRef.current = null;
+          previousBrowserStepCount.current = 0;
+          setBrowserHistory([]);
+          setBrowserActivity([]);
+          setBrowserReplay(null);
+          setBrowserCursor(-1);
+          setLiveTabsStatus(
+            "Extension connected, but recording is off. Open Retrace’s Chrome side panel and select Enable local recording.",
+          );
+        } else {
+          setLiveTabsStatus(`Extension connection failed: ${event.data.error}`);
+        }
       } else {
         const existing = browserReplayRef.current;
         const responseTimeline = event.data.timeline;
@@ -448,8 +470,7 @@ function Dashboard() {
                 browserState ? (
                   <div className="max-h-[60vh] space-y-3 overflow-y-auto">
                     <p className="text-xs opacity-50">
-                      Click a page to jump to the action that visited it. Replaying changes this
-                      view only.
+                      Select a page to jump to that point in the recorded timeline.
                     </p>
                     {browserState.tabs.map((browserTab) =>
                       renderBrowserTabTree(browserState, browserTab),
@@ -491,22 +512,28 @@ function Dashboard() {
                 {allOk ? "All good" : "Problem found"}
               </span>
             </div>
-            <ul className="mt-3 space-y-2 text-sm">
+            <ul className="mt-3 grid grid-cols-2 gap-2">
               {checks.map((c) => (
-                <li key={c.id} className="flex items-start gap-2">
+                <li
+                  key={c.id}
+                  aria-label={`${c.label}${c.detail ? `: ${c.detail}` : ""}`}
+                  className="flex min-h-9 items-center gap-2 rounded-lg bg-chip/50 px-2 py-1.5"
+                >
                   {c.ok ? (
-                    <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" />
+                    <CheckCircle2 className="size-3.5 shrink-0 text-success" />
                   ) : (
-                    <XCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
+                    <XCircle className="size-3.5 shrink-0 text-destructive" />
                   )}
-                  <span>
-                    {c.label}
-                    {c.detail ? <span className="block text-xs opacity-60">{c.detail}</span> : null}
+                  <span className="min-w-0 text-xs leading-tight" title={c.label}>
+                    {CHECK_LABELS[c.id] ?? c.label}
+                    {c.detail ? (
+                      <span className="block text-[10px] opacity-60">{c.detail}</span>
+                    ) : null}
                   </span>
                 </li>
               ))}
             </ul>
-            <p className="mt-3 text-xs opacity-50">
+            <p className="mt-2 text-[11px] opacity-50">
               Back {canBack(tab) ? "available" : "unavailable"} · Forward{" "}
               {canForward(tab) ? "available" : "unavailable"}
             </p>
@@ -516,111 +543,154 @@ function Dashboard() {
         {replaySource === "Browser" && browserState && (
           <section className="mt-4 rounded-[22px] bg-tile/50 p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="font-semibold">Open tabs and browser history</h2>
-                <p className="mt-1 text-xs opacity-50">
-                  Recent Chrome history appears alongside captured visits. Click a captured page to
-                  jump to it in the tree.
-                </p>
-              </div>
-              <label className="flex items-center gap-2 text-xs opacity-70">
-                Sort
-                <select
-                  aria-label="Sort browser history"
-                  className="rounded-[10px] bg-chip px-3 py-2 text-sm text-panel-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand"
-                  value={historySort}
-                  onChange={(event) => {
-                    const value = event.currentTarget.value;
-                    if (value === "recent" || value === "oldest" || value === "alphabetical")
-                      setHistorySort(value);
-                  }}
-                >
-                  <option value="recent">Most recent</option>
-                  <option value="oldest">Oldest first</option>
-                  <option value="alphabetical">A to Z</option>
-                </select>
-              </label>
+              <h2 className="font-semibold">Open tabs</h2>
+              <span className="rounded-full bg-chip px-3 py-1 text-xs opacity-70">
+                {liveTabs.length}
+              </span>
             </div>
 
-            <div className="mt-4 flex flex-wrap gap-2">
-              {HISTORY_FILTERS.map((filter) => (
-                <button
-                  key={filter.value}
-                  type="button"
-                  aria-pressed={historyFilter === filter.value}
-                  className={`rounded-full px-5 py-2 text-sm font-medium transition-colors ${
-                    historyFilter === filter.value
-                      ? "bg-panel-foreground text-panel"
-                      : "bg-chip hover:bg-panel-foreground/10"
-                  }`}
-                  onClick={() => setHistoryFilter(filter.value)}
-                >
-                  {filter.label}
-                </button>
-              ))}
-            </div>
-
-            {browserHistoryPages.length ? (
-              <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                {browserHistoryPages.slice(0, 60).map((page) => {
-                  const label = historyPageLabel(page.url);
-                  const status = page.closed
-                    ? "Closed tab"
-                    : page.activeTab
-                      ? "Active tab"
-                      : page.current
-                        ? "Current page in this tab"
-                        : page.preservedBranch
-                          ? `Preserved branch · ${relativeVisitTime(page.at)}`
-                          : page.branch
-                            ? `Branch point · ${relativeVisitTime(page.at)}`
-                            : relativeVisitTime(page.at);
-                  const description =
-                    page.title && page.title !== label ? `${page.title} · ${status}` : status;
-                  const cardContent = (
-                    <>
-                      <span className="flex min-w-0 items-center gap-3">
-                        <Globe className="size-5 shrink-0 text-brand" />
-                        <span className="min-w-0 flex-1 truncate text-sm font-semibold">
-                          {label}
-                        </span>
-                        {page.pinned && (
-                          <Pin className="size-4 shrink-0 rotate-45 fill-brand text-brand" />
-                        )}
-                      </span>
-                      <span className="mt-2 block truncate pl-8 text-[13px] text-panel-foreground/55">
-                        {description}
-                      </span>
-                    </>
-                  );
-                  const className =
-                    "min-w-0 rounded-[18px] border border-panel-foreground/10 bg-tile px-4 py-4 text-left";
-                  const tabId = page.tabId;
-                  const nodeId = page.nodeId;
-
-                  return tabId && nodeId ? (
-                    <button
-                      key={page.key}
-                      type="button"
-                      title={page.url}
-                      aria-label={`Jump to ${label} in the history tree`}
-                      className={`${className} transition-colors hover:border-brand/50 hover:bg-panel-foreground/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand`}
-                      onClick={() => seekBrowserNode(tabId, nodeId)}
-                    >
-                      {cardContent}
-                    </button>
-                  ) : (
-                    <article key={page.key} title={page.url} className={className}>
-                      {cardContent}
-                    </article>
-                  );
-                })}
+            {liveTabs.length ? (
+              <div className="mt-3 grid max-h-80 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 xl:grid-cols-3">
+                {liveTabs.map((browserTab) => (
+                  <article
+                    key={browserTab.id}
+                    className="min-w-0 rounded-[14px] border border-panel-foreground/10 bg-tile px-4 py-3"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <Globe className="size-4 shrink-0 text-brand" />
+                      <p
+                        className="min-w-0 flex-1 truncate text-sm font-semibold"
+                        title={browserTab.title}
+                      >
+                        {browserTab.title}
+                      </p>
+                      {browserTab.pinned && (
+                        <Pin className="size-4 shrink-0 rotate-45 fill-brand text-brand" />
+                      )}
+                    </div>
+                    <div className="mt-1 flex items-center justify-between gap-2 pl-7">
+                      <p className="min-w-0 truncate text-xs opacity-55" title={browserTab.url}>
+                        {browserTab.url || "New tab"}
+                      </p>
+                      {browserTab.active && (
+                        <span className="shrink-0 text-[10px] text-brand">Active</span>
+                      )}
+                    </div>
+                  </article>
+                ))}
               </div>
             ) : (
-              <p className="mt-5 text-sm opacity-50">
-                No pages match this filter in the current browser timeline.
+              <p className="mt-3 text-sm opacity-50">
+                {liveTabsStatus === "Connected to Chrome" ? "No open tabs found." : liveTabsStatus}
               </p>
             )}
+
+            <details className="mt-4 rounded-[14px] border border-panel-foreground/10 px-4 py-3">
+              <summary className="cursor-pointer text-sm font-medium">
+                Recent browser history and filters
+                <span className="ml-2 text-xs opacity-50">{browserHistory.length}</span>
+              </summary>
+              <div className="mt-3 border-t border-panel-foreground/10 pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap gap-2">
+                    {HISTORY_FILTERS.map((filter) => (
+                      <button
+                        key={filter.value}
+                        type="button"
+                        aria-pressed={historyFilter === filter.value}
+                        className={`rounded-full px-4 py-1.5 text-xs font-medium transition-colors ${
+                          historyFilter === filter.value
+                            ? "bg-panel-foreground text-panel"
+                            : "bg-chip hover:bg-panel-foreground/10"
+                        }`}
+                        onClick={() => setHistoryFilter(filter.value)}
+                      >
+                        {filter.label}
+                      </button>
+                    ))}
+                  </div>
+                  <label className="flex items-center gap-2 text-xs opacity-70">
+                    Sort
+                    <select
+                      aria-label="Sort browser history"
+                      className="rounded-[10px] bg-chip px-3 py-1.5 text-sm text-panel-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand"
+                      value={historySort}
+                      onChange={(event) => {
+                        const value = event.currentTarget.value;
+                        if (value === "recent" || value === "oldest" || value === "alphabetical")
+                          setHistorySort(value);
+                      }}
+                    >
+                      <option value="recent">Most recent</option>
+                      <option value="oldest">Oldest first</option>
+                      <option value="alphabetical">A to Z</option>
+                    </select>
+                  </label>
+                </div>
+
+                {browserHistoryPages.length ? (
+                  <div className="mt-3 grid max-h-80 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 xl:grid-cols-3">
+                    {browserHistoryPages.slice(0, 60).map((page) => {
+                      const label = historyPageLabel(page.url);
+                      const status = page.closed
+                        ? "Closed tab"
+                        : page.activeTab
+                          ? "Active tab"
+                          : page.current
+                            ? "Current page in this tab"
+                            : page.preservedBranch
+                              ? `Preserved branch · ${relativeVisitTime(page.at)}`
+                              : page.branch
+                                ? `Branch point · ${relativeVisitTime(page.at)}`
+                                : relativeVisitTime(page.at);
+                      const description =
+                        page.title && page.title !== label ? `${page.title} · ${status}` : status;
+                      const cardContent = (
+                        <>
+                          <span className="flex min-w-0 items-center gap-3">
+                            <Globe className="size-4 shrink-0 text-brand" />
+                            <span className="min-w-0 flex-1 truncate text-sm font-semibold">
+                              {label}
+                            </span>
+                            {page.pinned && (
+                              <Pin className="size-4 shrink-0 rotate-45 fill-brand text-brand" />
+                            )}
+                          </span>
+                          <span className="mt-1 block truncate pl-7 text-xs opacity-55">
+                            {description}
+                          </span>
+                        </>
+                      );
+                      const className =
+                        "min-w-0 rounded-[14px] border border-panel-foreground/10 bg-tile px-3 py-3 text-left";
+                      const tabId = page.tabId;
+                      const nodeId = page.nodeId;
+
+                      return tabId && nodeId ? (
+                        <button
+                          key={page.key}
+                          type="button"
+                          title={page.url}
+                          aria-label={`Jump to ${label} in the history tree`}
+                          className={`${className} transition-colors hover:border-brand/50 hover:bg-panel-foreground/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand`}
+                          onClick={() => seekBrowserNode(tabId, nodeId)}
+                        >
+                          {cardContent}
+                        </button>
+                      ) : (
+                        <article key={page.key} title={page.url} className={className}>
+                          {cardContent}
+                        </article>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="mt-3 text-sm opacity-50">
+                    No pages match this filter in the current browser timeline.
+                  </p>
+                )}
+              </div>
+            </details>
           </section>
         )}
 

@@ -285,7 +285,13 @@ let timelineBaseState = null;
 let timelineBaseId = 0;
 let timelineBaseToken = "";
 let queue = Promise.resolve();
+let recordingEnabled = false;
+const consentReady = chrome.storage.local.get("recordingConsent").then((data) => {
+	recordingEnabled = data["recordingConsent"] === true;
+});
 async function load() {
+	await consentReady;
+	if (!recordingEnabled) throw new Error("Enable local recording before accessing browser data.");
 	if (state) return;
 	const d = await chrome.storage.local.get([
 		"state",
@@ -370,7 +376,10 @@ async function load() {
 	});
 }
 function run(action, displayType = action.type) {
+	const consentedWhenTriggered = recordingEnabled;
 	queue = queue.then(async () => {
+		await consentReady;
+		if (!consentedWhenTriggered || !recordingEnabled) return;
 		await load();
 		const at = Date.now();
 		const r = applyBrowserReplayAction(state, action, at);
@@ -406,7 +415,7 @@ function run(action, displayType = action.type) {
 }
 const act = (action) => run(action);
 const recordBrowserNavigation = (d) => {
-	if (d.frameId !== 0) return;
+	if (!recordingEnabled || d.frameId !== 0) return;
 	const displayType = d.transitionQualifiers.includes("forward_back") ? "back/forward" : d.transitionType === "reload" ? "reload" : "visit";
 	run({
 		type: "navigate",
@@ -418,21 +427,25 @@ chrome.webNavigation.onCommitted.addListener(recordBrowserNavigation);
 chrome.webNavigation.onHistoryStateUpdated.addListener(recordBrowserNavigation);
 chrome.webNavigation.onReferenceFragmentUpdated.addListener(recordBrowserNavigation);
 chrome.tabs.onCreated.addListener((t) => {
-	if (t.id !== void 0) act({
+	if (recordingEnabled && t.id !== void 0) act({
 		type: "openTab",
 		id: String(t.id)
 	});
 });
-chrome.tabs.onActivated.addListener((i) => act({
-	type: "switchTab",
-	tabId: String(i.tabId)
-}));
-chrome.tabs.onRemoved.addListener((id) => act({
-	type: "closeTab",
-	tabId: String(id)
-}));
+chrome.tabs.onActivated.addListener((i) => {
+	if (recordingEnabled) act({
+		type: "switchTab",
+		tabId: String(i.tabId)
+	});
+});
+chrome.tabs.onRemoved.addListener((id) => {
+	if (recordingEnabled) act({
+		type: "closeTab",
+		tabId: String(id)
+	});
+});
 chrome.tabs.onUpdated.addListener((id, changeInfo) => {
-	if (typeof changeInfo.pinned === "boolean") run({
+	if (recordingEnabled && typeof changeInfo.pinned === "boolean") run({
 		type: "setPinned",
 		tabId: String(id),
 		pinned: changeInfo.pinned
@@ -442,6 +455,8 @@ chrome.action.onClicked.addListener((t) => {
 	if (t.windowId !== void 0) chrome.sidePanel.open({ windowId: t.windowId });
 });
 chrome.commands.onCommand.addListener(async (cmd) => {
+	await consentReady;
+	if (!recordingEnabled) return;
 	const [t] = await chrome.tabs.query({
 		active: true,
 		currentWindow: true
@@ -463,6 +478,11 @@ chrome.runtime.onMessage.addListener((m, sender, sendResponse) => {
 			return;
 		}
 		(async () => {
+			await consentReady;
+			if (!recordingEnabled) {
+				sendResponse({ error: "Recording is disabled. Enable it in the Retrace side panel." });
+				return;
+			}
 			await load();
 			await queue;
 			const [tabs, historyEntries] = await Promise.all([chrome.tabs.query({}), chrome.history.search({
@@ -504,17 +524,92 @@ chrome.runtime.onMessage.addListener((m, sender, sendResponse) => {
 		});
 		return true;
 	}
+	if (m.type === "enableRecording") {
+		consentReady.then(async () => {
+			queue = queue.then(async () => {
+				state = null;
+				log = [];
+				timelineBaseState = null;
+				timelineBaseId = 0;
+				timelineBaseToken = "";
+				await chrome.storage.local.remove([
+					"state",
+					"log",
+					"timelineBaseState",
+					"timelineBaseId",
+					"timelineBaseToken"
+				]);
+				recordingEnabled = true;
+				await chrome.storage.local.set({ recordingConsent: true });
+				await load();
+			});
+			await queue;
+			sendResponse({ ok: true });
+		}).catch((error) => {
+			sendResponse({ error: error instanceof Error ? error.message : String(error) });
+		});
+		return true;
+	}
+	if (m.type === "disableRecording") {
+		consentReady.then(async () => {
+			recordingEnabled = false;
+			await chrome.storage.local.set({ recordingConsent: false });
+			queue = queue.then(async () => {
+				state = null;
+				log = [];
+				timelineBaseState = null;
+				timelineBaseId = 0;
+				timelineBaseToken = "";
+				await chrome.storage.local.remove([
+					"state",
+					"log",
+					"timelineBaseState",
+					"timelineBaseId",
+					"timelineBaseToken"
+				]);
+			});
+			await queue;
+			sendResponse({ ok: true });
+		}).catch((error) => {
+			sendResponse({ error: error instanceof Error ? error.message : String(error) });
+		});
+		return true;
+	}
 	if (m.type === "initialize") {
-		load().then(() => sendResponse(true));
+		consentReady.then(async () => {
+			if (!recordingEnabled) throw new Error("Enable local recording before accessing browser data.");
+			queue = queue.then(load);
+			await queue;
+			sendResponse(true);
+		}).catch((error) => {
+			sendResponse({ error: error instanceof Error ? error.message : String(error) });
+		});
 		return true;
 	}
 	if (m.type === "reset") {
-		state = null;
-		log = [];
-		timelineBaseState = null;
-		timelineBaseId = 0;
-		timelineBaseToken = "";
-		chrome.storage.local.clear().then(load);
+		consentReady.then(async () => {
+			if (!recordingEnabled) throw new Error("Recording is disabled.");
+			queue = queue.then(async () => {
+				state = null;
+				log = [];
+				timelineBaseState = null;
+				timelineBaseId = 0;
+				timelineBaseToken = "";
+				await chrome.storage.local.remove([
+					"state",
+					"log",
+					"timelineBaseState",
+					"timelineBaseId",
+					"timelineBaseToken"
+				]);
+				await load();
+			});
+			await queue;
+			sendResponse({ ok: true });
+		}).catch((error) => {
+			sendResponse({ error: error instanceof Error ? error.message : String(error) });
+		});
+		return true;
 	}
 });
 //#endregion
