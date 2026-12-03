@@ -10,6 +10,10 @@ function isLiveBrowserTab(value) {
 	if (!isRecord(value)) return false;
 	return typeof value["id"] === "number" && typeof value["title"] === "string" && typeof value["url"] === "string" && typeof value["active"] === "boolean" && typeof value["pinned"] === "boolean";
 }
+function isLiveBrowserHistoryItem(value) {
+	if (!isRecord(value)) return false;
+	return typeof value["id"] === "string" && typeof value["title"] === "string" && typeof value["url"] === "string" && typeof value["lastVisitTime"] === "number" && Number.isFinite(value["lastVisitTime"]) && typeof value["visitCount"] === "number" && Number.isInteger(value["visitCount"]);
+}
 function isBrowserActivity(value) {
 	if (!isRecord(value) || !isRecord(value["action"])) return false;
 	return typeof value["id"] === "number" && Number.isInteger(value["id"]) && typeof value["at"] === "number" && Number.isFinite(value["at"]) && typeof value["action"]["type"] === "string" && (value["replayAction"] === void 0 || isBrowserReplayAction(value["replayAction"])) && typeof value["ok"] === "boolean" && typeof value["summary"] === "string";
@@ -49,7 +53,7 @@ function isLiveTabsRequest(value) {
 function isLiveTabsResult(value) {
 	if (!isRecord(value)) return false;
 	if (typeof value["error"] === "string") return true;
-	return Array.isArray(value["tabs"]) && value["tabs"].every(isLiveBrowserTab) && Array.isArray(value["activities"]) && value["activities"].every(isBrowserActivity) && isBrowserTimeline(value["timeline"]);
+	return Array.isArray(value["tabs"]) && value["tabs"].every(isLiveBrowserTab) && Array.isArray(value["history"]) && value["history"].every(isLiveBrowserHistoryItem) && Array.isArray(value["activities"]) && value["activities"].every(isBrowserActivity) && isBrowserTimeline(value["timeline"]);
 }
 //#endregion
 //#region extension/src/content-bridge.ts

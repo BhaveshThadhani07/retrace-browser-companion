@@ -465,13 +465,24 @@ chrome.runtime.onMessage.addListener((m, sender, sendResponse) => {
 		(async () => {
 			await load();
 			await queue;
-			const liveTabs = (await chrome.tabs.query({})).flatMap((tab) => tab.id === void 0 ? [] : [{
+			const [tabs, historyEntries] = await Promise.all([chrome.tabs.query({}), chrome.history.search({
+				text: "",
+				maxResults: 100
+			})]);
+			const liveTabs = tabs.flatMap((tab) => tab.id === void 0 ? [] : [{
 				id: tab.id,
 				title: tab.title || tab.url || "Untitled tab",
 				url: tab.url ?? "",
 				active: tab.active,
 				pinned: tab.pinned
 			}]);
+			const history = historyEntries.flatMap((item) => item.url && typeof item.lastVisitTime === "number" ? [{
+				id: `${item.url}:${item.lastVisitTime}`,
+				title: item.title || item.url,
+				url: item.url,
+				lastVisitTime: item.lastVisitTime,
+				visitCount: item.visitCount ?? 0
+			}] : []);
 			const activities = log.map(({ i, ...entry }) => ({
 				id: i,
 				...entry
@@ -480,6 +491,7 @@ chrome.runtime.onMessage.addListener((m, sender, sendResponse) => {
 			const includeBaseState = m.timelineBaseToken !== timelineBaseToken || baseDelta < 0 || baseDelta > 1;
 			sendResponse({
 				tabs: liveTabs,
+				history,
 				activities,
 				timeline: {
 					baseId: timelineBaseId,

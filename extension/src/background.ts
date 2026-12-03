@@ -1,5 +1,11 @@
 import { applyBrowserReplayAction, createEmptyState, currentUrl, type Action, type BrowserReplayAction, type State } from "../../src/lib/retrace/engine";
-import { LIVE_TABS_EXTENSION_MESSAGE, LIVE_TABS_ORIGIN, type LiveBrowserTab, type LiveTabsResult } from "../../src/lib/retrace/live-tabs";
+import {
+  LIVE_TABS_EXTENSION_MESSAGE,
+  LIVE_TABS_ORIGIN,
+  type LiveBrowserHistoryItem,
+  type LiveBrowserTab,
+  type LiveTabsResult,
+} from "../../src/lib/retrace/live-tabs";
 
 interface Log {
   i: number;
@@ -129,7 +135,10 @@ chrome.runtime.onMessage.addListener((m: { type: string; timelineBaseId?: number
     void (async () => {
       await load();
       await queue;
-      const tabs = await chrome.tabs.query({});
+      const [tabs, historyEntries] = await Promise.all([
+        chrome.tabs.query({}),
+        chrome.history.search({ text: "", maxResults: 100 }),
+      ]);
       const liveTabs: LiveBrowserTab[] = tabs.flatMap((tab) => tab.id === undefined ? [] : [{
         id: tab.id,
         title: tab.title || tab.url || "Untitled tab",
@@ -137,6 +146,17 @@ chrome.runtime.onMessage.addListener((m: { type: string; timelineBaseId?: number
         active: tab.active,
         pinned: tab.pinned,
       }]);
+      const history: LiveBrowserHistoryItem[] = historyEntries.flatMap((item) =>
+        item.url && typeof item.lastVisitTime === "number"
+          ? [{
+              id: `${item.url}:${item.lastVisitTime}`,
+              title: item.title || item.url,
+              url: item.url,
+              lastVisitTime: item.lastVisitTime,
+              visitCount: item.visitCount ?? 0,
+            }]
+          : [],
+      );
       const activities = log.map(({ i, ...entry }) => ({ id: i, ...entry }));
       const baseDelta = typeof m.timelineBaseId === "number"
         ? timelineBaseId - m.timelineBaseId
@@ -144,6 +164,7 @@ chrome.runtime.onMessage.addListener((m: { type: string; timelineBaseId?: number
       const includeBaseState = m.timelineBaseToken !== timelineBaseToken || baseDelta < 0 || baseDelta > 1;
       sendResponse({
         tabs: liveTabs,
+        history,
         activities,
         timeline: {
           baseId: timelineBaseId,

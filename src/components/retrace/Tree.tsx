@@ -1,8 +1,91 @@
-import { NEW_TAB, type State, type Tab } from "@/lib/retrace/engine";
+import { Globe } from "lucide-react";
+import { NEW_TAB, type HNode, type State, type Tab } from "@/lib/retrace/engine";
+
+const NODE_WIDTH = 280;
+const NODE_HEIGHT = 88;
+const COLUMN_GAP = 80;
+const ROW_GAP = 44;
+const CANVAS_PADDING = 32;
+
+interface PositionedNode {
+  id: string;
+  node: HNode;
+  depth: number;
+  x: number;
+  y: number;
+}
+
+interface TreeLayout {
+  nodes: PositionedNode[];
+  width: number;
+  height: number;
+}
 
 function label(url: string) {
   if (url === NEW_TAB) return "New tab";
-  try { const u = new URL(url); return u.hostname.replace(/^www\./, "") + (u.pathname === "/" ? "" : u.pathname); } catch { return url; }
+  try {
+    const parsed = new URL(url);
+    return parsed.hostname.replace(/^www\./, "") + (parsed.pathname === "/" ? "" : parsed.pathname);
+  } catch {
+    return url;
+  }
+}
+
+function layoutTree(state: State, rootId: string): TreeLayout {
+  const positions = new Map<string, PositionedNode>();
+  const visited = new Set<string>();
+  let leafIndex = 0;
+  let maxDepth = 0;
+
+  const place = (id: string, depth: number): PositionedNode | undefined => {
+    const existing = positions.get(id);
+    if (existing) return existing;
+    if (visited.has(id)) return undefined;
+    visited.add(id);
+
+    const node = state.nodes[id];
+    if (!node) return undefined;
+    const children = node.children
+      .map((childId) => place(childId, depth + 1))
+      .filter((child): child is PositionedNode => child !== undefined);
+    const y = children.length
+      ? children.reduce((total, child) => total + child.y, 0) / children.length
+      : CANVAS_PADDING + NODE_HEIGHT / 2 + leafIndex++ * (NODE_HEIGHT + ROW_GAP);
+    const position: PositionedNode = {
+      id,
+      node,
+      depth,
+      x: CANVAS_PADDING + depth * (NODE_WIDTH + COLUMN_GAP),
+      y,
+    };
+    positions.set(id, position);
+    maxDepth = Math.max(maxDepth, depth);
+    return position;
+  };
+
+  place(rootId, 0);
+
+  const leafCount = Math.max(leafIndex, 1);
+  return {
+    nodes: [...positions.values()],
+    width: CANVAS_PADDING * 2 + (maxDepth + 1) * NODE_WIDTH + maxDepth * COLUMN_GAP,
+    height: CANVAS_PADDING * 2 + leafCount * NODE_HEIGHT + (leafCount - 1) * ROW_GAP,
+  };
+}
+
+function descendants(state: State, rootId: string): string[] {
+  const result: string[] = [];
+  const visited = new Set<string>();
+  const visit = (id: string) => {
+    if (visited.has(id)) return;
+    visited.add(id);
+    const node = state.nodes[id];
+    if (!node) return;
+    result.push(id);
+    node.children.forEach(visit);
+  };
+  visit(rootId);
+  return result;
 }
 
 export function HistoryTree({
@@ -14,39 +97,166 @@ export function HistoryTree({
   tab: Tab;
   onNodeSelect?: (nodeId: string) => void;
 }) {
+  const rootId = tab.stack[0];
+  if (!rootId) return null;
+
+  const layout = layoutTree(state, rootId);
+  if (!layout.nodes.length) return null;
+  const positions = new Map(layout.nodes.map((position) => [position.id, position]));
   const path = new Set(tab.stack);
-  const current = tab.stack[tab.index];
-  const root = tab.stack[0];
-  const render = (id: string, depth: number): React.ReactNode => {
-    const n = state.nodes[id];
-    if (!n) return null;
-    const onPath = path.has(id);
-    const isCur = id === current;
-    const pos = tab.stack.indexOf(id);
-    const ahead = onPath && pos > tab.index;
-    return (
-      <li key={id}>
-        <div className="flex items-center gap-2 py-1" style={{ paddingLeft: depth * 18 }}>
-          <span className={`size-2.5 shrink-0 rounded-full ${isCur ? "bg-brand ring-4 ring-brand/30" : onPath ? "bg-panel-foreground" : "border border-panel-foreground/40"}`} />
-          {onNodeSelect ? (
+  const currentId = tab.stack[tab.index];
+  const currentIndex = tab.index;
+  const branches = layout.nodes.flatMap((position) => {
+    if (position.node.children.length < 2) return [];
+    return position.node.children.flatMap((childId) => {
+      if (path.has(childId)) return [];
+      const branchNodes = descendants(state, childId)
+        .map((id) => positions.get(id))
+        .filter((node): node is PositionedNode => node !== undefined);
+      if (!branchNodes.length) return [];
+      const bounds = branchNodes.reduce(
+        (current, node) => ({
+          left: Math.min(current.left, node.x),
+          top: Math.min(current.top, node.y - NODE_HEIGHT / 2),
+          right: Math.max(current.right, node.x + NODE_WIDTH),
+          bottom: Math.max(current.bottom, node.y + NODE_HEIGHT / 2),
+        }),
+        {
+          left: Number.POSITIVE_INFINITY,
+          top: Number.POSITIVE_INFINITY,
+          right: Number.NEGATIVE_INFINITY,
+          bottom: Number.NEGATIVE_INFINITY,
+        },
+      );
+      const left = bounds.left - 18;
+      const top = bounds.top - 18;
+      const right = bounds.right + 18;
+      const bottom = bounds.bottom + 18;
+      return [
+        { id: `${position.id}:${childId}`, left, top, width: right - left, height: bottom - top },
+      ];
+    });
+  });
+
+  const edges = layout.nodes.flatMap((parent) =>
+    parent.node.children.flatMap((childId) => {
+      const child = positions.get(childId);
+      if (!child) return [];
+      const childStackIndex = tab.stack.indexOf(childId);
+      const onCurrentPath = childStackIndex >= 0;
+      const isPastOrCurrent = onCurrentPath && childStackIndex <= currentIndex;
+      const startX = parent.x + NODE_WIDTH;
+      const endX = child.x;
+      const curve = Math.max(42, (endX - startX) / 2);
+      return [
+        {
+          id: `${parent.id}:${childId}`,
+          d: `M ${startX} ${parent.y} C ${startX + curve} ${parent.y}, ${endX - curve} ${child.y}, ${endX} ${child.y}`,
+          active: isPastOrCurrent,
+          onCurrentPath,
+        },
+      ];
+    }),
+  );
+
+  return (
+    <div className="max-h-[60vh] max-w-full overflow-auto">
+      <div
+        className="relative"
+        style={{ width: layout.width, height: layout.height, minWidth: layout.width }}
+      >
+        {branches.map((branch) => (
+          <div
+            key={branch.id}
+            aria-hidden="true"
+            className="pointer-events-none absolute z-0 rounded-[22px] border-2 border-dashed border-panel-foreground/30"
+            style={{
+              left: branch.left,
+              top: branch.top,
+              width: branch.width,
+              height: branch.height,
+            }}
+          >
+            <span className="absolute -top-3 right-5 rounded-full bg-panel-foreground px-4 py-1 text-[12px] font-medium text-panel">
+              Preserved branch
+            </span>
+          </div>
+        ))}
+        <svg
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-10"
+          width={layout.width}
+          height={layout.height}
+          viewBox={`0 0 ${layout.width} ${layout.height}`}
+        >
+          {edges.map((edge) => (
+            <path
+              key={edge.id}
+              d={edge.d}
+              fill="none"
+              stroke={edge.active ? "var(--brand)" : "oklch(1 0 0 / 0.42)"}
+              strokeWidth={edge.active ? 5 : 4}
+              strokeDasharray={edge.onCurrentPath ? undefined : "10 9"}
+              opacity={edge.active ? 1 : 0.6}
+              strokeLinecap="round"
+            />
+          ))}
+        </svg>
+        {layout.nodes.map((position) => {
+          const isCurrent = position.id === currentId;
+          const stackIndex = tab.stack.indexOf(position.id);
+          const isOnPath = stackIndex >= 0;
+          const isForward = isOnPath && stackIndex > currentIndex;
+          const status = isCurrent
+            ? "You are here"
+            : isForward
+              ? "Forward"
+              : !isOnPath
+                ? "Preserved branch"
+                : position.id === rootId
+                  ? "Start"
+                  : "Visited";
+
+          return (
             <button
+              key={position.id}
               type="button"
-              className={`min-w-0 truncate text-left text-sm hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand ${isCur ? "font-semibold text-brand" : onPath && !ahead ? "" : "opacity-50"}`}
-              onClick={() => onNodeSelect(id)}
-              title="Replay from this visit"
+              disabled={!onNodeSelect}
+              onClick={() => onNodeSelect?.(position.id)}
+              title={position.node.url}
+              className={`absolute z-20 flex h-[88px] w-[280px] flex-col justify-center rounded-[18px] border px-5 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand disabled:cursor-default ${
+                isCurrent
+                  ? "border-brand bg-[#0b2038] shadow-[0_0_26px_oklch(0.615_0.211_256.1_/_0.25)]"
+                  : isOnPath && !isForward
+                    ? "border-panel-foreground/15 bg-tile"
+                    : isForward
+                      ? "border-brand/30 bg-tile/70"
+                      : "border-panel-foreground/20 bg-tile/80"
+              }`}
+              style={{
+                left: position.x,
+                top: position.y - NODE_HEIGHT / 2,
+              }}
             >
-              {label(n.url)}
+              <span className="flex min-w-0 items-center gap-3">
+                <Globe
+                  className={`size-5 shrink-0 ${isCurrent ? "text-brand" : "text-brand/80"}`}
+                />
+                <span className="truncate text-[15px] font-semibold">
+                  {label(position.node.url)}
+                </span>
+              </span>
+              <span
+                className={`mt-1 truncate pl-8 text-[13px] ${
+                  isCurrent ? "text-brand" : "text-panel-foreground/55"
+                }`}
+              >
+                {status}
+              </span>
             </button>
-          ) : (
-            <span className={`min-w-0 truncate text-sm ${isCur ? "font-semibold text-brand" : onPath && !ahead ? "" : "opacity-50"}`}>{label(n.url)}</span>
-          )}
-          {isCur && <span className="shrink-0 rounded-full bg-brand/20 px-2 text-[11px] text-brand">you are here</span>}
-          {ahead && <span className="shrink-0 text-[11px] opacity-50">forward</span>}
-          {!onPath && <span className="shrink-0 text-[11px] opacity-40">preserved branch</span>}
-        </div>
-        {n.children.length > 0 && <ul className="border-l border-panel-foreground/10" style={{ marginLeft: depth * 18 + 4 }}>{n.children.map((c) => render(c, 1))}</ul>}
-      </li>
-    );
-  };
-  return root ? <ul>{render(root, 0)}</ul> : null;
+          );
+        })}
+      </div>
+    </div>
+  );
 }

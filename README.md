@@ -97,11 +97,12 @@ sidePanel: show Retrace inside the browser.
 
 commands: keyboard shortcuts.
 
-The extension side panel reads the currently open tabs and the 100 most recent
+The extension reads the currently open tabs and the 100 most recent
 browser-history entries directly from Chrome. At `http://localhost:8080`, the
-dashboard can display live tab metadata and the extension's local browser
-activity log. The log records tab creation, closure, activation, reloads, and
-top-level navigations, including back/forward and same-page history changes.
+dashboard can display live tab metadata, recent history cards, and the
+extension's local browser activity log. The log records tab creation, closure,
+activation, reloads, and top-level navigations, including back/forward and
+same-page history changes.
 The dashboard's browser tree shows open and recently closed tabs, and its
 timeline can replay each recorded browser state. Replay is visual only: it does
 not navigate or alter Chrome. Existing tabs begin at their current URL; the
