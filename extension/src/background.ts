@@ -1,4 +1,5 @@
 import { apply, createState, recordNavigation, type Action, type State } from "../../src/lib/retrace/engine";
+import { LIVE_TABS_EXTENSION_MESSAGE, LIVE_TABS_ORIGIN, type LiveBrowserTab, type LiveTabsResult } from "../../src/lib/retrace/live-tabs";
 
 interface Log { i: number; at: number; action: { type: string }; ok: boolean; summary: string }
 let state: State | null = null;
@@ -46,7 +47,26 @@ chrome.commands.onCommand.addListener(async (cmd) => {
   if (cmd === "go-back") chrome.tabs.goBack(t.id).catch(() => act({ type: "back", tabId: String(t.id) }));
   if (cmd === "go-forward") chrome.tabs.goForward(t.id).catch(() => act({ type: "forward", tabId: String(t.id) }));
 });
-chrome.runtime.onMessage.addListener((m: { type: string }, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((m: { type: string }, sender, sendResponse) => {
+  if (m.type === LIVE_TABS_EXTENSION_MESSAGE) {
+    if (!sender.url?.startsWith(`${LIVE_TABS_ORIGIN}/`)) {
+      sendResponse({ error: "Dashboard origin is not allowed." } satisfies LiveTabsResult);
+      return;
+    }
+    void chrome.tabs.query({}).then((tabs) => {
+      const liveTabs: LiveBrowserTab[] = tabs.flatMap((tab) => tab.id === undefined ? [] : [{
+        id: tab.id,
+        title: tab.title || tab.url || "Untitled tab",
+        url: tab.url ?? "",
+        active: tab.active,
+        pinned: tab.pinned,
+      }]);
+      sendResponse({ tabs: liveTabs } satisfies LiveTabsResult);
+    }).catch((error: unknown) => {
+      sendResponse({ error: error instanceof Error ? error.message : String(error) } satisfies LiveTabsResult);
+    });
+    return true;
+  }
   if (m.type === "initialize") {
     void load().then(() => sendResponse(true));
     return true;

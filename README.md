@@ -99,9 +99,11 @@ sidePanel: show Retrace inside the browser.
 commands: keyboard shortcuts.
 
 The extension side panel reads the currently open tabs and the 100 most recent
-browser-history entries directly from Chrome. Search with the browser's own
-address bar; Retrace does not provide a separate search field. Browser data is
-read on-device and is not sent to the web dashboard.
+browser-history entries directly from Chrome. The dashboard can also display
+live tab metadata when opened at `http://localhost:8080`; the extension bridge
+is allowlisted only for that origin and does not send tab data to a server.
+Search with the browser's own address bar; Retrace does not provide a separate
+search field.
 
 Optional later, asked only when a feature needs it: tabGroups and bookmarks.
 

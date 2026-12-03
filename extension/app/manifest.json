@@ -1,10 +1,18 @@
 {
   "manifest_version": 3,
   "name": "Retrace",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Every tab, every turn, retraced. History trees, consistency checks and an action log for your browsing.",
   "permissions": ["tabs", "history", "webNavigation", "storage", "sidePanel"],
+  "host_permissions": ["http://localhost:8080/*"],
   "optional_permissions": ["tabGroups", "bookmarks"],
+  "content_scripts": [
+    {
+      "matches": ["http://localhost:8080/*"],
+      "js": ["content-bridge.js"],
+      "run_at": "document_start"
+    }
+  ],
   "background": { "service_worker": "background.js", "type": "module" },
   "side_panel": { "default_path": "sidepanel.html" },
   "action": { "default_title": "Open Retrace", "default_icon": "icon.png" },

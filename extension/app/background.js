@@ -344,7 +344,25 @@ chrome.commands.onCommand.addListener(async (cmd) => {
 		tabId: String(t.id)
 	}));
 });
-chrome.runtime.onMessage.addListener((m, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((m, sender, sendResponse) => {
+	if (m.type === "dashboard:getLiveTabs") {
+		if (!sender.url?.startsWith(`http://localhost:8080/`)) {
+			sendResponse({ error: "Dashboard origin is not allowed." });
+			return;
+		}
+		chrome.tabs.query({}).then((tabs) => {
+			sendResponse({ tabs: tabs.flatMap((tab) => tab.id === void 0 ? [] : [{
+				id: tab.id,
+				title: tab.title || tab.url || "Untitled tab",
+				url: tab.url ?? "",
+				active: tab.active,
+				pinned: tab.pinned
+			}]) });
+		}).catch((error) => {
+			sendResponse({ error: error instanceof Error ? error.message : String(error) });
+		});
+		return true;
+	}
 	if (m.type === "initialize") {
 		load().then(() => sendResponse(true));
 		return true;
