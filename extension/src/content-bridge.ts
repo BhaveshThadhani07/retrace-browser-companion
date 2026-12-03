@@ -11,7 +11,11 @@ window.addEventListener("message", (event: MessageEvent<unknown>) => {
   if (event.source !== window || event.origin !== LIVE_TABS_ORIGIN || !isLiveTabsRequest(event.data)) return;
 
   const { requestId } = event.data;
-  void chrome.runtime.sendMessage({ type: LIVE_TABS_EXTENSION_MESSAGE }).then((result: unknown) => {
+  void chrome.runtime.sendMessage({
+    type: LIVE_TABS_EXTENSION_MESSAGE,
+    timelineBaseId: event.data.timelineBaseId,
+    timelineBaseToken: event.data.timelineBaseToken,
+  }).then((result: unknown) => {
     const response = isLiveTabsResult(result) ? result : { error: "The extension returned an invalid tab list." };
     window.postMessage({
       ...response,

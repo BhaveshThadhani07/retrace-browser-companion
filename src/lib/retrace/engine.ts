@@ -16,6 +16,11 @@ export type Action =
   | { type: "duplicate"; tabId: string }
   | { type: "reorder"; from: number; to: number };
 
+export type BrowserReplayAction =
+  | Action
+  | { type: "navigate"; tabId: string; url: string }
+  | { type: "setPinned"; tabId: string; pinned: boolean };
+
 export interface Result { state: State; ok: boolean; error?: string; summary: string }
 export interface Check { id: string; label: string; ok: boolean; detail?: string }
 
@@ -40,6 +45,10 @@ export function normalizeUrl(raw: string): { url?: string; error?: string } {
 const clone = (s: State): State => structuredClone(s);
 const nid = (s: State, p: string) => `${p}${++s.seq}`;
 
+export function createEmptyState(): State {
+  return { tabs: [], activeTabId: null, nodes: {}, closed: [], seq: 0 };
+}
+
 function addNode(s: State, url: string, parent: string | null, now: number): string {
   const id = nid(s, "n");
   s.nodes[id] = { id, url, parent, children: [], at: now };
@@ -48,7 +57,7 @@ function addNode(s: State, url: string, parent: string | null, now: number): str
 }
 
 export function createState(now = Date.now(), firstUrl = NEW_TAB): State {
-  const s: State = { tabs: [], activeTabId: null, nodes: {}, closed: [], seq: 0 };
+  const s = createEmptyState();
   const n = addNode(s, firstUrl, null, now);
   const id = nid(s, "t");
   s.tabs.push({ id, pinned: false, stack: [n], index: 0 });
@@ -202,4 +211,27 @@ export function recordNavigation(s: State, tabId: string, url: string, now = Dat
   if (at(t.index - 1) === url) return apply(s, { type: "back", tabId }, now);
   if (at(t.index + 1) === url) return apply(s, { type: "forward", tabId }, now);
   return apply(s, { type: "visit", url, tabId }, now);
+}
+
+export function applyBrowserReplayAction(s: State, action: BrowserReplayAction, now = Date.now()): Result {
+  if (action.type === "navigate") return recordNavigation(s, action.tabId, action.url, now);
+  if (action.type === "setPinned") {
+    const next = clone(s);
+    const tab = next.tabs.find((item) => item.id === action.tabId);
+    if (!tab) return fail(s, "That tab does not exist");
+    tab.pinned = action.pinned;
+    next.tabs = [...next.tabs.filter((item) => item.pinned), ...next.tabs.filter((item) => !item.pinned)];
+    return { state: next, ok: true, summary: `${action.pinned ? "Pinned" : "Unpinned"} ${tabTitle(next, tab)}` };
+  }
+  if (action.type !== "closeTab") return apply(s, action, now);
+
+  const next = clone(s);
+  const i = next.tabs.findIndex((tab) => tab.id === (action.tabId ?? next.activeTabId));
+  if (i < 0) return fail(s, "That tab does not exist");
+  const [tab] = next.tabs.splice(i, 1);
+  if (!tab) return fail(s, "That tab does not exist");
+
+  next.closed = [tab, ...next.closed].slice(0, 20);
+  if (next.activeTabId === tab.id) next.activeTabId = (next.tabs[i] ?? next.tabs[i - 1])?.id ?? null;
+  return { state: next, ok: true, summary: `Closed ${tabTitle(s, tab)}` };
 }

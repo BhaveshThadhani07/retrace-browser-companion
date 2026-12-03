@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { apply, check, createState, activeTab, type State, type Action } from "../lib/retrace/engine";
+import {
+  activeTab,
+  apply,
+  applyBrowserReplayAction,
+  check,
+  createEmptyState,
+  createState,
+  type Action,
+  type State,
+} from "../lib/retrace/engine";
 
 const run = (s: State, ...as: Action[]) => as.reduce((st, a) => apply(st, a, 1).state, s);
 const ok = (s: State) => check(s).every((c) => c.ok);
@@ -28,5 +37,23 @@ describe("engine", () => {
     s = run(s, { type: "reopenClosed" });
     expect(s.tabs.length).toBe(2);
     expect(ok(s)).toBe(true);
+  });
+  it("replays browser navigation branches and closing the last real tab", () => {
+    let s = applyBrowserReplayAction(createEmptyState(), { type: "openTab", id: "browser-tab" }, 1).state;
+    s = applyBrowserReplayAction(s, { type: "navigate", tabId: "browser-tab", url: "https://a.example/" }, 2).state;
+    s = applyBrowserReplayAction(s, { type: "navigate", tabId: "browser-tab", url: "https://b.example/" }, 3).state;
+    s = applyBrowserReplayAction(s, { type: "navigate", tabId: "browser-tab", url: "https://a.example/" }, 4).state;
+    s = applyBrowserReplayAction(s, { type: "navigate", tabId: "browser-tab", url: "https://c.example/" }, 5).state;
+
+    expect(Object.values(s.nodes).map((node) => node.url)).toContain("https://b.example/");
+    expect(activeTab(s)?.stack.map((id) => s.nodes[id]?.url)).toEqual([
+      "https://a.example/",
+      "https://c.example/",
+    ]);
+
+    const closed = applyBrowserReplayAction(s, { type: "closeTab", tabId: "browser-tab" }, 6);
+    expect(closed.ok).toBe(true);
+    expect(closed.state.tabs).toHaveLength(0);
+    expect(closed.state.closed[0]?.id).toBe("browser-tab");
   });
 });

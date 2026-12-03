@@ -1,63 +1,118 @@
-import { apply, createState, recordNavigation, type Action, type State } from "../../src/lib/retrace/engine";
+import { applyBrowserReplayAction, createEmptyState, currentUrl, type Action, type BrowserReplayAction, type State } from "../../src/lib/retrace/engine";
 import { LIVE_TABS_EXTENSION_MESSAGE, LIVE_TABS_ORIGIN, type LiveBrowserTab, type LiveTabsResult } from "../../src/lib/retrace/live-tabs";
 
-interface Log { i: number; at: number; action: { type: string }; ok: boolean; summary: string }
+interface Log {
+  i: number;
+  at: number;
+  action: { type: string };
+  replayAction?: BrowserReplayAction;
+  ok: boolean;
+  summary: string;
+}
 let state: State | null = null;
 let log: Log[] = [];
+let timelineBaseState: State | null = null;
+let timelineBaseId = 0;
+let timelineBaseToken = "";
 let queue = Promise.resolve();
 
 async function load() {
   if (state) return;
-  const d = await chrome.storage.local.get(["state", "log"]);
+  const d = await chrome.storage.local.get(["state", "log", "timelineBaseState", "timelineBaseId", "timelineBaseToken"]);
   state = (d["state"] as State) ?? null;
   log = (d["log"] as Log[]) ?? [];
+  const now = Date.now();
   if (!state) {
     const tabs = await chrome.tabs.query({});
-    state = createState();
-    const first = state.tabs[0]!.id;
-    for (const t of tabs) if (t.id !== undefined) state = recordNavigation(state, String(t.id), t.url || "about:newtab").state;
-    if (tabs.length) state = apply(state, { type: "closeTab", tabId: first }).state;
+    state = createEmptyState();
+    for (const tab of tabs) {
+      if (tab.id === undefined) continue;
+      const tabId = String(tab.id);
+      state = applyBrowserReplayAction(state, { type: "openTab", id: tabId }, now).state;
+      if (tab.url) state = applyBrowserReplayAction(state, { type: "navigate", tabId, url: tab.url }, now).state;
+      if (tab.pinned) state = applyBrowserReplayAction(state, { type: "setPinned", tabId, pinned: true }, now).state;
+    }
     const act = tabs.find((t) => t.active);
-    if (act?.id !== undefined) state = apply(state, { type: "switchTab", tabId: String(act.id) }).state;
-    await chrome.storage.local.set({ state, log });
+    if (act?.id !== undefined) state = applyBrowserReplayAction(state, { type: "switchTab", tabId: String(act.id) }, now).state;
+  } else if (d["timelineBaseState"] === undefined) {
+    const tabs = await chrome.tabs.query({});
+    const liveIds = new Set(tabs.flatMap((tab) => tab.id === undefined ? [] : [String(tab.id)]));
+    for (const tab of [...state.tabs]) {
+      if (!liveIds.has(tab.id)) state = applyBrowserReplayAction(state, { type: "closeTab", tabId: tab.id }, now).state;
+    }
+    for (const tab of tabs) {
+      if (tab.id === undefined) continue;
+      const tabId = String(tab.id);
+      let modelTab: State["tabs"][number] | undefined = state.tabs.find((item) => item.id === tabId);
+      if (!modelTab) {
+        state = applyBrowserReplayAction(state, { type: "openTab", id: tabId }, now).state;
+        modelTab = state.tabs.find((item) => item.id === tabId);
+      }
+      if (modelTab && tab.url && currentUrl(state, modelTab) !== tab.url) {
+        state = applyBrowserReplayAction(state, { type: "navigate", tabId, url: tab.url }, now).state;
+      }
+      if (modelTab && modelTab.pinned !== tab.pinned) {
+        state = applyBrowserReplayAction(state, { type: "setPinned", tabId, pinned: tab.pinned }, now).state;
+      }
+    }
+    const act = tabs.find((tab) => tab.active);
+    if (act?.id !== undefined) state = applyBrowserReplayAction(state, { type: "switchTab", tabId: String(act.id) }, now).state;
   }
+  timelineBaseState = (d["timelineBaseState"] as State) ?? structuredClone(state);
+  timelineBaseId = typeof d["timelineBaseId"] === "number"
+    ? d["timelineBaseId"]
+    : log[log.length - 1]?.i ?? 0;
+  timelineBaseToken = typeof d["timelineBaseToken"] === "string" ? d["timelineBaseToken"] : crypto.randomUUID();
+  await chrome.storage.local.set({ state, log, timelineBaseState, timelineBaseId, timelineBaseToken });
 }
-function run(fn: (s: State) => { state: State; ok: boolean; summary: string }, type: string) {
+function run(action: BrowserReplayAction, displayType: string = action.type) {
   queue = queue.then(async () => {
     await load();
-    const r = fn(state!);
+    const at = Date.now();
+    const r = applyBrowserReplayAction(state!, action, at);
     state = r.state;
     const i = (log[log.length - 1]?.i ?? 0) + 1;
-    log = [...log, { i, at: Date.now(), action: { type }, ok: r.ok, summary: r.summary }].slice(
-      -1000,
-    );
+    const nextLog = [...log, { i, at, action: { type: displayType }, replayAction: action, ok: r.ok, summary: r.summary }];
+    let baseAdvanced = false;
+    if (nextLog.length > 1000) {
+      const removed = nextLog[0];
+      if (removed && removed.i > timelineBaseId) {
+        if (removed.replayAction && timelineBaseState) {
+          timelineBaseState = applyBrowserReplayAction(timelineBaseState, removed.replayAction, removed.at).state;
+        }
+        timelineBaseId = removed.i;
+        baseAdvanced = true;
+      }
+    }
+    log = nextLog.slice(-1000);
     await chrome.storage.local.set({ state, log });
+    if (baseAdvanced) await chrome.storage.local.set({ timelineBaseState, timelineBaseId });
   });
 }
-const act = (a: Action) => run((s) => apply(s, a), a.type);
+const act = (action: Action) => run(action);
 
 const recordBrowserNavigation = (
   d: chrome.webNavigation.WebNavigationTransitionCallbackDetails,
 ) => {
   if (d.frameId !== 0) return;
-  const type = d.transitionQualifiers.includes("forward_back")
+  const displayType = d.transitionQualifiers.includes("forward_back")
     ? "back/forward"
     : d.transitionType === "reload"
       ? "reload"
       : "visit";
-  run((s) => recordNavigation(s, String(d.tabId), d.url), type);
+  run({ type: "navigate", tabId: String(d.tabId), url: d.url }, displayType);
 };
 chrome.webNavigation.onCommitted.addListener(recordBrowserNavigation);
 chrome.webNavigation.onHistoryStateUpdated.addListener(recordBrowserNavigation);
 chrome.webNavigation.onReferenceFragmentUpdated.addListener(recordBrowserNavigation);
 chrome.tabs.onCreated.addListener((t) => { if (t.id !== undefined) act({ type: "openTab", id: String(t.id) }); });
 chrome.tabs.onActivated.addListener((i) => act({ type: "switchTab", tabId: String(i.tabId) }));
-chrome.tabs.onRemoved.addListener((id) =>
-  run((s) => {
-    const result = apply(s, { type: "closeTab", tabId: String(id) });
-    return result.ok ? result : { state: s, ok: true, summary: `Closed browser tab ${id}` };
-  }, "closeTab"),
-);
+chrome.tabs.onRemoved.addListener((id) => act({ type: "closeTab", tabId: String(id) }));
+chrome.tabs.onUpdated.addListener((id, changeInfo) => {
+  if (typeof changeInfo.pinned === "boolean") {
+    run({ type: "setPinned", tabId: String(id), pinned: changeInfo.pinned }, changeInfo.pinned ? "pin" : "unpin");
+  }
+});
 chrome.action.onClicked.addListener((t) => { if (t.windowId !== undefined) void chrome.sidePanel.open({ windowId: t.windowId }); });
 chrome.commands.onCommand.addListener(async (cmd) => {
   const [t] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -65,7 +120,7 @@ chrome.commands.onCommand.addListener(async (cmd) => {
   if (cmd === "go-back") chrome.tabs.goBack(t.id).catch(() => act({ type: "back", tabId: String(t.id) }));
   if (cmd === "go-forward") chrome.tabs.goForward(t.id).catch(() => act({ type: "forward", tabId: String(t.id) }));
 });
-chrome.runtime.onMessage.addListener((m: { type: string }, sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((m: { type: string; timelineBaseId?: number; timelineBaseToken?: string }, sender, sendResponse) => {
   if (m.type === LIVE_TABS_EXTENSION_MESSAGE) {
     if (!sender.url?.startsWith(`${LIVE_TABS_ORIGIN}/`)) {
       sendResponse({ error: "Dashboard origin is not allowed." } satisfies LiveTabsResult);
@@ -83,7 +138,19 @@ chrome.runtime.onMessage.addListener((m: { type: string }, sender, sendResponse)
         pinned: tab.pinned,
       }]);
       const activities = log.map(({ i, ...entry }) => ({ id: i, ...entry }));
-      sendResponse({ tabs: liveTabs, activities } satisfies LiveTabsResult);
+      const baseDelta = typeof m.timelineBaseId === "number"
+        ? timelineBaseId - m.timelineBaseId
+        : Number.POSITIVE_INFINITY;
+      const includeBaseState = m.timelineBaseToken !== timelineBaseToken || baseDelta < 0 || baseDelta > 1;
+      sendResponse({
+        tabs: liveTabs,
+        activities,
+        timeline: {
+          baseId: timelineBaseId,
+          baseToken: timelineBaseToken,
+          ...(includeBaseState ? { baseState: timelineBaseState ?? state! } : {}),
+        },
+      } satisfies LiveTabsResult);
     })().catch((error: unknown) => {
       sendResponse({ error: error instanceof Error ? error.message : String(error) } satisfies LiveTabsResult);
     });
@@ -93,5 +160,12 @@ chrome.runtime.onMessage.addListener((m: { type: string }, sender, sendResponse)
     void load().then(() => sendResponse(true));
     return true;
   }
-  if (m.type === "reset") { state = null; log = []; void chrome.storage.local.clear().then(load); }
+  if (m.type === "reset") {
+    state = null;
+    log = [];
+    timelineBaseState = null;
+    timelineBaseId = 0;
+    timelineBaseToken = "";
+    void chrome.storage.local.clear().then(load);
+  }
 });

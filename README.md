@@ -104,6 +104,10 @@ browser-history entries directly from Chrome. At `http://localhost:8080`, the
 dashboard can display live tab metadata and the extension's local browser
 activity log. The log records tab creation, closure, activation, reloads, and
 top-level navigations, including back/forward and same-page history changes.
+The dashboard's browser tree shows open and recently closed tabs, and its
+timeline can replay each recorded browser state. Replay is visual only: it does
+not navigate or alter Chrome. Existing tabs begin at their current URL; the
+extension cannot reconstruct per-tab history from before it started recording.
 The bridge is allowlisted only for that origin and sends no browser data to a
 server. It does not record page clicks, keystrokes, or form contents.
 Search with the browser's own address bar; Retrace does not provide a separate

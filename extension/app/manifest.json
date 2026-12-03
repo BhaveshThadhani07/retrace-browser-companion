@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Retrace",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Every tab, every turn, retraced. History trees, consistency checks and an action log for your browsing.",
   "permissions": ["tabs", "history", "webNavigation", "storage", "sidePanel"],
   "host_permissions": ["http://localhost:8080/*"],

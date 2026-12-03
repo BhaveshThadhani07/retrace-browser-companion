@@ -17,6 +17,15 @@ function normalizeUrl(raw) {
 }
 const clone = (s) => structuredClone(s);
 const nid = (s, p) => `${p}${++s.seq}`;
+function createEmptyState() {
+	return {
+		tabs: [],
+		activeTabId: null,
+		nodes: {},
+		closed: [],
+		seq: 0
+	};
+}
 function addNode(s, url, parent, now) {
 	const id = nid(s, "n");
 	s.nodes[id] = {
@@ -28,25 +37,6 @@ function addNode(s, url, parent, now) {
 	};
 	if (parent) s.nodes[parent]?.children.push(id);
 	return id;
-}
-function createState(now = Date.now(), firstUrl = NEW_TAB) {
-	const s = {
-		tabs: [],
-		activeTabId: null,
-		nodes: {},
-		closed: [],
-		seq: 0
-	};
-	const n = addNode(s, firstUrl, null, now);
-	const id = nid(s, "t");
-	s.tabs.push({
-		id,
-		pinned: false,
-		stack: [n],
-		index: 0
-	});
-	s.activeTabId = id;
-	return s;
 }
 const currentUrl = (s, t) => s.nodes[t.stack[t.index] ?? ""]?.url ?? "";
 const canBack = (t) => !!t && t.index > 0;
@@ -259,59 +249,170 @@ function recordNavigation(s, tabId, url, now = Date.now()) {
 		tabId
 	}, now);
 }
+function applyBrowserReplayAction(s, action, now = Date.now()) {
+	if (action.type === "navigate") return recordNavigation(s, action.tabId, action.url, now);
+	if (action.type === "setPinned") {
+		const next = clone(s);
+		const tab = next.tabs.find((item) => item.id === action.tabId);
+		if (!tab) return fail(s, "That tab does not exist");
+		tab.pinned = action.pinned;
+		next.tabs = [...next.tabs.filter((item) => item.pinned), ...next.tabs.filter((item) => !item.pinned)];
+		return {
+			state: next,
+			ok: true,
+			summary: `${action.pinned ? "Pinned" : "Unpinned"} ${tabTitle(next, tab)}`
+		};
+	}
+	if (action.type !== "closeTab") return apply(s, action, now);
+	const next = clone(s);
+	const i = next.tabs.findIndex((tab) => tab.id === (action.tabId ?? next.activeTabId));
+	if (i < 0) return fail(s, "That tab does not exist");
+	const [tab] = next.tabs.splice(i, 1);
+	if (!tab) return fail(s, "That tab does not exist");
+	next.closed = [tab, ...next.closed].slice(0, 20);
+	if (next.activeTabId === tab.id) next.activeTabId = (next.tabs[i] ?? next.tabs[i - 1])?.id ?? null;
+	return {
+		state: next,
+		ok: true,
+		summary: `Closed ${tabTitle(s, tab)}`
+	};
+}
 //#endregion
 //#region extension/src/background.ts
 let state = null;
 let log = [];
+let timelineBaseState = null;
+let timelineBaseId = 0;
+let timelineBaseToken = "";
 let queue = Promise.resolve();
 async function load() {
 	if (state) return;
-	const d = await chrome.storage.local.get(["state", "log"]);
+	const d = await chrome.storage.local.get([
+		"state",
+		"log",
+		"timelineBaseState",
+		"timelineBaseId",
+		"timelineBaseToken"
+	]);
 	state = d["state"] ?? null;
 	log = d["log"] ?? [];
+	const now = Date.now();
 	if (!state) {
 		const tabs = await chrome.tabs.query({});
-		state = createState();
-		const first = state.tabs[0].id;
-		for (const t of tabs) if (t.id !== void 0) state = recordNavigation(state, String(t.id), t.url || "about:newtab").state;
-		if (tabs.length) state = apply(state, {
-			type: "closeTab",
-			tabId: first
-		}).state;
+		state = createEmptyState();
+		for (const tab of tabs) {
+			if (tab.id === void 0) continue;
+			const tabId = String(tab.id);
+			state = applyBrowserReplayAction(state, {
+				type: "openTab",
+				id: tabId
+			}, now).state;
+			if (tab.url) state = applyBrowserReplayAction(state, {
+				type: "navigate",
+				tabId,
+				url: tab.url
+			}, now).state;
+			if (tab.pinned) state = applyBrowserReplayAction(state, {
+				type: "setPinned",
+				tabId,
+				pinned: true
+			}, now).state;
+		}
 		const act = tabs.find((t) => t.active);
-		if (act?.id !== void 0) state = apply(state, {
+		if (act?.id !== void 0) state = applyBrowserReplayAction(state, {
 			type: "switchTab",
 			tabId: String(act.id)
-		}).state;
+		}, now).state;
+	} else if (d["timelineBaseState"] === void 0) {
+		const tabs = await chrome.tabs.query({});
+		const liveIds = new Set(tabs.flatMap((tab) => tab.id === void 0 ? [] : [String(tab.id)]));
+		for (const tab of [...state.tabs]) if (!liveIds.has(tab.id)) state = applyBrowserReplayAction(state, {
+			type: "closeTab",
+			tabId: tab.id
+		}, now).state;
+		for (const tab of tabs) {
+			if (tab.id === void 0) continue;
+			const tabId = String(tab.id);
+			let modelTab = state.tabs.find((item) => item.id === tabId);
+			if (!modelTab) {
+				state = applyBrowserReplayAction(state, {
+					type: "openTab",
+					id: tabId
+				}, now).state;
+				modelTab = state.tabs.find((item) => item.id === tabId);
+			}
+			if (modelTab && tab.url && currentUrl(state, modelTab) !== tab.url) state = applyBrowserReplayAction(state, {
+				type: "navigate",
+				tabId,
+				url: tab.url
+			}, now).state;
+			if (modelTab && modelTab.pinned !== tab.pinned) state = applyBrowserReplayAction(state, {
+				type: "setPinned",
+				tabId,
+				pinned: tab.pinned
+			}, now).state;
+		}
+		const act = tabs.find((tab) => tab.active);
+		if (act?.id !== void 0) state = applyBrowserReplayAction(state, {
+			type: "switchTab",
+			tabId: String(act.id)
+		}, now).state;
+	}
+	timelineBaseState = d["timelineBaseState"] ?? structuredClone(state);
+	timelineBaseId = typeof d["timelineBaseId"] === "number" ? d["timelineBaseId"] : log[log.length - 1]?.i ?? 0;
+	timelineBaseToken = typeof d["timelineBaseToken"] === "string" ? d["timelineBaseToken"] : crypto.randomUUID();
+	await chrome.storage.local.set({
+		state,
+		log,
+		timelineBaseState,
+		timelineBaseId,
+		timelineBaseToken
+	});
+}
+function run(action, displayType = action.type) {
+	queue = queue.then(async () => {
+		await load();
+		const at = Date.now();
+		const r = applyBrowserReplayAction(state, action, at);
+		state = r.state;
+		const i = (log[log.length - 1]?.i ?? 0) + 1;
+		const nextLog = [...log, {
+			i,
+			at,
+			action: { type: displayType },
+			replayAction: action,
+			ok: r.ok,
+			summary: r.summary
+		}];
+		let baseAdvanced = false;
+		if (nextLog.length > 1e3) {
+			const removed = nextLog[0];
+			if (removed && removed.i > timelineBaseId) {
+				if (removed.replayAction && timelineBaseState) timelineBaseState = applyBrowserReplayAction(timelineBaseState, removed.replayAction, removed.at).state;
+				timelineBaseId = removed.i;
+				baseAdvanced = true;
+			}
+		}
+		log = nextLog.slice(-1e3);
 		await chrome.storage.local.set({
 			state,
 			log
 		});
-	}
-}
-function run(fn, type) {
-	queue = queue.then(async () => {
-		await load();
-		const r = fn(state);
-		state = r.state;
-		const i = (log[log.length - 1]?.i ?? 0) + 1;
-		log = [...log, {
-			i,
-			at: Date.now(),
-			action: { type },
-			ok: r.ok,
-			summary: r.summary
-		}].slice(-1e3);
-		await chrome.storage.local.set({
-			state,
-			log
+		if (baseAdvanced) await chrome.storage.local.set({
+			timelineBaseState,
+			timelineBaseId
 		});
 	});
 }
-const act = (a) => run((s) => apply(s, a), a.type);
+const act = (action) => run(action);
 const recordBrowserNavigation = (d) => {
 	if (d.frameId !== 0) return;
-	run((s) => recordNavigation(s, String(d.tabId), d.url), d.transitionQualifiers.includes("forward_back") ? "back/forward" : d.transitionType === "reload" ? "reload" : "visit");
+	const displayType = d.transitionQualifiers.includes("forward_back") ? "back/forward" : d.transitionType === "reload" ? "reload" : "visit";
+	run({
+		type: "navigate",
+		tabId: String(d.tabId),
+		url: d.url
+	}, displayType);
 };
 chrome.webNavigation.onCommitted.addListener(recordBrowserNavigation);
 chrome.webNavigation.onHistoryStateUpdated.addListener(recordBrowserNavigation);
@@ -326,17 +427,17 @@ chrome.tabs.onActivated.addListener((i) => act({
 	type: "switchTab",
 	tabId: String(i.tabId)
 }));
-chrome.tabs.onRemoved.addListener((id) => run((s) => {
-	const result = apply(s, {
-		type: "closeTab",
-		tabId: String(id)
-	});
-	return result.ok ? result : {
-		state: s,
-		ok: true,
-		summary: `Closed browser tab ${id}`
-	};
-}, "closeTab"));
+chrome.tabs.onRemoved.addListener((id) => act({
+	type: "closeTab",
+	tabId: String(id)
+}));
+chrome.tabs.onUpdated.addListener((id, changeInfo) => {
+	if (typeof changeInfo.pinned === "boolean") run({
+		type: "setPinned",
+		tabId: String(id),
+		pinned: changeInfo.pinned
+	}, changeInfo.pinned ? "pin" : "unpin");
+});
 chrome.action.onClicked.addListener((t) => {
 	if (t.windowId !== void 0) chrome.sidePanel.open({ windowId: t.windowId });
 });
@@ -364,18 +465,27 @@ chrome.runtime.onMessage.addListener((m, sender, sendResponse) => {
 		(async () => {
 			await load();
 			await queue;
+			const liveTabs = (await chrome.tabs.query({})).flatMap((tab) => tab.id === void 0 ? [] : [{
+				id: tab.id,
+				title: tab.title || tab.url || "Untitled tab",
+				url: tab.url ?? "",
+				active: tab.active,
+				pinned: tab.pinned
+			}]);
+			const activities = log.map(({ i, ...entry }) => ({
+				id: i,
+				...entry
+			}));
+			const baseDelta = typeof m.timelineBaseId === "number" ? timelineBaseId - m.timelineBaseId : Number.POSITIVE_INFINITY;
+			const includeBaseState = m.timelineBaseToken !== timelineBaseToken || baseDelta < 0 || baseDelta > 1;
 			sendResponse({
-				tabs: (await chrome.tabs.query({})).flatMap((tab) => tab.id === void 0 ? [] : [{
-					id: tab.id,
-					title: tab.title || tab.url || "Untitled tab",
-					url: tab.url ?? "",
-					active: tab.active,
-					pinned: tab.pinned
-				}]),
-				activities: log.map(({ i, ...entry }) => ({
-					id: i,
-					...entry
-				}))
+				tabs: liveTabs,
+				activities,
+				timeline: {
+					baseId: timelineBaseId,
+					baseToken: timelineBaseToken,
+					...includeBaseState ? { baseState: timelineBaseState ?? state } : {}
+				}
 			});
 		})().catch((error) => {
 			sendResponse({ error: error instanceof Error ? error.message : String(error) });
@@ -389,6 +499,9 @@ chrome.runtime.onMessage.addListener((m, sender, sendResponse) => {
 	if (m.type === "reset") {
 		state = null;
 		log = [];
+		timelineBaseState = null;
+		timelineBaseId = 0;
+		timelineBaseToken = "";
 		chrome.storage.local.clear().then(load);
 	}
 });

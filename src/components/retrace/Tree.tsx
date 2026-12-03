@@ -5,7 +5,15 @@ function label(url: string) {
   try { const u = new URL(url); return u.hostname.replace(/^www\./, "") + (u.pathname === "/" ? "" : u.pathname); } catch { return url; }
 }
 
-export function HistoryTree({ state, tab }: { state: State; tab: Tab }) {
+export function HistoryTree({
+  state,
+  tab,
+  onNodeSelect,
+}: {
+  state: State;
+  tab: Tab;
+  onNodeSelect?: (nodeId: string) => void;
+}) {
   const path = new Set(tab.stack);
   const current = tab.stack[tab.index];
   const root = tab.stack[0];
@@ -20,7 +28,18 @@ export function HistoryTree({ state, tab }: { state: State; tab: Tab }) {
       <li key={id}>
         <div className="flex items-center gap-2 py-1" style={{ paddingLeft: depth * 18 }}>
           <span className={`size-2.5 shrink-0 rounded-full ${isCur ? "bg-brand ring-4 ring-brand/30" : onPath ? "bg-panel-foreground" : "border border-panel-foreground/40"}`} />
-          <span className={`min-w-0 truncate text-sm ${isCur ? "font-semibold text-brand" : onPath && !ahead ? "" : "opacity-50"}`}>{label(n.url)}</span>
+          {onNodeSelect ? (
+            <button
+              type="button"
+              className={`min-w-0 truncate text-left text-sm hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand ${isCur ? "font-semibold text-brand" : onPath && !ahead ? "" : "opacity-50"}`}
+              onClick={() => onNodeSelect(id)}
+              title="Replay from this visit"
+            >
+              {label(n.url)}
+            </button>
+          ) : (
+            <span className={`min-w-0 truncate text-sm ${isCur ? "font-semibold text-brand" : onPath && !ahead ? "" : "opacity-50"}`}>{label(n.url)}</span>
+          )}
           {isCur && <span className="shrink-0 rounded-full bg-brand/20 px-2 text-[11px] text-brand">you are here</span>}
           {ahead && <span className="shrink-0 text-[11px] opacity-50">forward</span>}
           {!onPath && <span className="shrink-0 text-[11px] opacity-40">preserved branch</span>}
