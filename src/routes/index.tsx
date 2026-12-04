@@ -1,5 +1,18 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { GitBranch, ShieldCheck, History, Rewind, Save, Keyboard, Download, Pin, Globe } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  GitBranch,
+  ShieldCheck,
+  History,
+  Rewind,
+  Save,
+  Keyboard,
+  Download,
+  Pause,
+  Play,
+  Maximize,
+  Minimize,
+} from "lucide-react";
 import { Logo } from "@/components/retrace/Logo";
 import { downloadExtension } from "@/lib/retrace/extension-download";
 
@@ -27,6 +40,96 @@ const features = [
 ];
 
 function Landing() {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const videoContainerRef = useRef<HTMLDivElement>(null);
+  const fullscreenControlsTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showFullscreenControls, setShowFullscreenControls] = useState(false);
+  const [playerError, setPlayerError] = useState<string | null>(null);
+
+  const revealFullscreenControls = useCallback(() => {
+    setShowFullscreenControls(true);
+    if (fullscreenControlsTimeoutRef.current !== null) {
+      clearTimeout(fullscreenControlsTimeoutRef.current);
+    }
+    fullscreenControlsTimeoutRef.current = setTimeout(() => {
+      setShowFullscreenControls(false);
+      fullscreenControlsTimeoutRef.current = null;
+    }, 2000);
+  }, []);
+
+  useEffect(() => {
+    const updateFullscreen = () => {
+      const isVideoFullscreen = document.fullscreenElement === videoContainerRef.current;
+      setIsFullscreen(isVideoFullscreen);
+      if (isVideoFullscreen) {
+        revealFullscreenControls();
+      } else {
+        if (fullscreenControlsTimeoutRef.current !== null) {
+          clearTimeout(fullscreenControlsTimeoutRef.current);
+          fullscreenControlsTimeoutRef.current = null;
+        }
+        setShowFullscreenControls(false);
+      }
+    };
+
+    document.addEventListener("fullscreenchange", updateFullscreen);
+    return () => {
+      document.removeEventListener("fullscreenchange", updateFullscreen);
+      if (fullscreenControlsTimeoutRef.current !== null) {
+        clearTimeout(fullscreenControlsTimeoutRef.current);
+      }
+    };
+  }, [revealFullscreenControls]);
+
+  const toggleVideo = async () => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    if (!video.paused && !video.ended) {
+      video.pause();
+      setIsPlaying(false);
+      return;
+    }
+
+    video.defaultMuted = false;
+    video.muted = false;
+    video.volume = 1;
+    if (video.ended) video.currentTime = 0;
+    setPlayerError(null);
+
+    try {
+      await video.play();
+      setIsPlaying(true);
+    } catch {
+      setIsPlaying(false);
+      setPlayerError("Unable to play the video. Please try again.");
+    }
+  };
+
+  const toggleFullscreen = async () => {
+    const container = videoContainerRef.current;
+    if (!container) return;
+
+    try {
+      if (document.fullscreenElement === container) {
+        await document.exitFullscreen();
+      } else {
+        await container.requestFullscreen();
+      }
+      setPlayerError(null);
+    } catch {
+      setPlayerError("Unable to change full-screen mode. Please try again.");
+    }
+  };
+
+  const controlsVisibilityClass = isFullscreen
+    ? showFullscreenControls
+      ? "opacity-100"
+      : "opacity-0"
+    : "opacity-0 group-hover:opacity-100";
+
   return (
     <div className="min-h-screen bg-background text-foreground">
       <section className="bg-hero relative overflow-hidden pb-16 text-panel-foreground">
@@ -55,33 +158,72 @@ function Landing() {
           </div>
         </div>
 
-        <div className="glass mx-auto mt-14 max-w-5xl rounded-[28px] p-2 sm:p-3 mx-4 sm:mx-auto">
-          <div className="rounded-[22px] bg-panel p-4 sm:p-6">
-            <div className="flex items-center gap-3 rounded-[14px] bg-tile px-4 py-3 text-sm opacity-90">
-              <Globe className="size-4 opacity-60" /> Open tabs and recent browser history
-            </div>
-            <div className="mt-4 flex flex-wrap gap-2 text-[13px] font-medium">
-              {["All", "Today", "Pinned", "Branches", "Closed"].map((c, i) => (
-                <span key={c} className={`rounded-full px-4 py-1.5 ${i === 0 ? "bg-background text-foreground" : "bg-chip"}`}>{c}</span>
-              ))}
-            </div>
-            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {[
-                ["developer.chrome.com", "Docs · branch of 3", true],
-                ["github.com/retrace", "Pinned", true],
-                ["news.ycombinator.com", "Visited 4 min ago", false],
-                ["figma.com/file/hero", "Back ×2 · forward kept", false],
-                ["mdn.io/history-api", "Branch from Docs", false],
-                ["localhost:8080", "Active tab", true],
-              ].map(([u, m, pin]) => (
-                <div key={String(u)} className="rounded-[14px] bg-tile p-4 text-left">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="flex min-w-0 items-center gap-2 text-sm font-medium"><Globe className="size-4 shrink-0 text-brand" /><span className="truncate">{u}</span></span>
-                    {pin ? <Pin className="size-3.5 shrink-0 opacity-50" /> : null}
-                  </div>
-                  <p className="mt-2 text-xs opacity-60">{m}</p>
-                </div>
-              ))}
+        <div className="glass relative mx-4 mt-14 max-w-5xl rounded-[28px] p-2 sm:mx-auto sm:p-3">
+          <div
+            ref={videoContainerRef}
+            className={`relative overflow-hidden bg-black ${
+              isFullscreen
+                ? "flex h-screen w-screen items-center justify-center rounded-none"
+                : "rounded-[22px]"
+            }`}
+            onPointerMove={isFullscreen ? revealFullscreenControls : undefined}
+            onPointerDown={isFullscreen ? revealFullscreenControls : undefined}
+          >
+            <video
+              ref={videoRef}
+              className={
+                isFullscreen
+                  ? "h-full w-full object-contain"
+                  : "block aspect-video w-full object-contain"
+              }
+              src="/Retrace_30s_voice.mp4"
+              poster="/retrace-video-poster.png"
+              playsInline
+              preload="metadata"
+              aria-label="Retrace 30 second product demo"
+              onPlay={() => setIsPlaying(true)}
+              onPause={() => setIsPlaying(false)}
+              onEnded={() => setIsPlaying(false)}
+              onError={() => setPlayerError("The demo video could not be loaded.")}
+            />
+            <div
+              className={`group absolute inset-0 flex flex-col items-center justify-center gap-3 ${
+                isPlaying ? "" : "bg-black/10"
+              }`}
+            >
+              <button
+                type="button"
+                onClick={toggleVideo}
+                aria-label={isPlaying ? "Pause video" : "Play video with sound"}
+                className={`flex items-center justify-center rounded-full shadow-xl transition-all ${controlsVisibilityClass} focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white ${
+                  isPlaying
+                    ? "size-14 bg-black/60 text-white hover:scale-105"
+                    : "size-20 bg-panel text-panel-foreground hover:scale-105"
+                }`}
+              >
+                {isPlaying ? (
+                  <Pause className="size-7 fill-current" aria-hidden="true" />
+                ) : (
+                  <Play className="ml-1 size-9 fill-current" aria-hidden="true" />
+                )}
+              </button>
+              {playerError && (
+                <p role="alert" className="rounded-full bg-black/75 px-4 py-2 text-sm text-white">
+                  {playerError}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                aria-label={isFullscreen ? "Exit full screen" : "Enter full screen"}
+                className={`absolute bottom-4 right-4 flex size-11 items-center justify-center rounded-full bg-black/60 text-white transition-opacity ${controlsVisibilityClass} focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white`}
+              >
+                {isFullscreen ? (
+                  <Minimize className="size-5" aria-hidden="true" />
+                ) : (
+                  <Maximize className="size-5" aria-hidden="true" />
+                )}
+              </button>
             </div>
           </div>
         </div>
